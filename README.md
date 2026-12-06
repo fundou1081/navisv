@@ -4,7 +4,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/downloads/)
-[![Tests](https://img.shields.io/badge/tests-239%20passed-brightgreen.svg)](#测试状态)
+[![Tests](https://img.shields.io/badge/tests-712%20passed-brightgreen.svg)](#测试状态)
 
 navisv 将 RTL 设计转化为结构化查询，让 AI Agent 能够直接回答：
 - 这个信号从哪来？到哪去？
@@ -794,6 +794,10 @@ print(info['conditions'])       # 条件列表
 
 # 寄存器列表
 regs = dg.get_registers()
+
+# 信号条件（单信号 / 全量）
+dg.get_signal_conditions('top.reg')         # 该信号的条件列表
+dg.get_all_signal_conditions()              # {signal: [cond, ...]} 全量副本
 ```
 
 ### ConstraintGraph (约束)
@@ -1010,6 +1014,7 @@ svg = render_svg(positioned, title='my design', subtitle='...')
 navisv info design.sv top.clk                    # 信号完整信息
 navisv trace design.sv src dst                   # 路径追踪
 navisv fanout design.sv top.clk                  # fan-out 分析
+navisv fanin-cone design.sv top.reg              # fan-in 锥
 navisv timing design.sv                          # 时序报告
 
 # 约束分析
@@ -1040,8 +1045,15 @@ navisv elk design.sv --view modules              # 模块架构视图
 navisv elk design.sv --no-filter-clock-reset     # 显示全部边 (含 FF-update)
 navisv elk design.sv --cdc-highlight             # 高亮跨时钟域
 
+# 风险/覆盖
+navisv risk design.sv                            # 风险分析（省略 --module 统计全图）
+navisv risk design.sv --module top.cpu           # 限定模块前缀，同时打印全图/当前范围计数
+navisv fanin-cone design.sv top.reg              # fan-in 锥
+navisv batch-trace design.sv pairs.txt           # 批量路径追踪
+navisv coverage design.sv top.reg                # 条件覆盖分析
+
 # 通用
-navisv --json <command>                          # JSON 输出
+navisv --json <command>                          # JSON 输出（错误含 candidates/status）
 ```
 
 ### 信号解析与错误契约
@@ -1071,6 +1083,21 @@ exc.candidates                       # 真实节点 id 列表（异常对象上�
 
 路径追踪返回 `{result, status, error}` 契约：`status` 为 `found` / `not_found` /
 `uncertain`；成功时 `result` 为路径节点列表，失败时为 `None` 且 `error` 给出原因。
+
+**路径规范化与 alias 查询**：图构建时统一折叠重复前缀段、剥离 `$root`、归一
+generate 下标；旧 id 保留在节点 `attributes.aliases` 中，查询类 API 仍接受旧 id：
+
+```python
+dg.resolve_path_alias('top.top.q')   # → 规范 id 'top.q'（若存在）
+dg.node_attr('top.top.q')            # node_attr/has_node/has_edge/edge_attr 均接受 alias
+```
+
+**图健康诊断**：真实设计下排查孤儿节点、重复段 id、一名多 id 可用：
+
+```bash
+python3 scripts/probe_graph_health.py --netlist netlist.json --ast-json ast.json
+# 输出 netlist/symbol/AST 三来源对比：节点、边、孤儿、重复段 id、alias 统计
+```
 
 ---
 
@@ -1113,28 +1140,22 @@ slang / slang-netlist
 
 ## 测试状态
 
-| 测试集 | 数量 | 状态 |
-|--------|------|------|
-| ConstraintGraph | 43 | ✅ |
-| CoverGroup 解析 | 33 | ✅ |
-| bin-constraint 一致性 | 12 | ✅ |
-| coverage 质量评估 | 9 | ✅ |
-| true_condition | 9 | ✅ |
-| SVA Parser | 17 | ✅ |
-| SVA Generator | 6 | ✅ |
-| CallGraph | 17 | ✅ |
-| DesignGraph (UART) | 10/10 | ✅ |
-| DesignGraph (benchmark) | 75/79 | ✅ (94%) |
-| UVM config_db + plusargs | 17 | ✅ |
-| UVM TB 静态结构 | 26 | ✅ |
-| **总计** | **212** | ✅ |
+全量：**712 passed**（`python3 -m pytest -q`，2026-12）。
 
-### DesignGraph 路径追踪详情
+| 模块 | 测试文件 | 数量 |
+|------|---------|------|
+| ELK 可视化（viewer + exporter + CLI + 渲染） | `test_elk_viewer` / `test_elk_exporter` / `test_cli_elk` / `test_render_svg` | 389 |
+| 设计/驱动集成（UART fixture、错误处理） | `test_navisv` / `test_netlist_driver_error` | 57 |
+| 约束 + CoverGroup（解析/一致性/质量/条件） | `test_constraint_graph` / `test_covergroup` / `test_cg_constraint_check` / `test_cg_quality` / `test_true_condition` | 106 |
+| 信号解析与错误契约 | `test_signal_resolution` | 32 |
+| `--single-unit` 编译单元 | `test_single_unit` | 15 |
+| 图健康（假 id/孤儿/risk 口径） | `test_graph_health` | 13 |
+| SVA（提取 + 生成） | `test_sva_parser` / `test_sva_generator` | 23 |
+| UVM（TB 结构 + config_db） | `test_uvm_tb` / `test_uvm_config` | 43 |
+| 调用图 | `test_call_graph` | 17 |
+| 清理与文档一致性 | `test_f4_cleanup` | 17 |
 
-| 测试集 | 通过率 | 说明 |
-|--------|--------|------|
-| UART (10 路径) | 10/10 (100%) | 含 FSM、组合逻辑、拼接表达式 |
-| sv-trace benchmarks (79 路径) | 75/79 (94%) | 剩余 4 个是 pipeline 跨域路径 |
+> 修复历史见 [docs/FIX_PLAN_2026-12-04.md](docs/FIX_PLAN_2026-12-04.md)（F0–F4 执行记录）。
 
 ---
 
@@ -1142,32 +1163,43 @@ slang / slang-netlist
 
 ```
 navisv/
-├── cli.py                          # CLI 入口
+├── cli.py                          # CLI 入口（--single-unit / 严格错误契约 / --json）
 ├── README.md                       # 本文件
 ├── FEATURE_PLAN.md                 # 功能规划
 ├── docs/
+│   ├── FIX_PLAN_2026-12-04.md      # F0–F4 修复计划与执行记录
+│   ├── STATUS_AUDIT_2026-12-04.md  # issue 状态体检
+│   ├── GITHUB_ISSUE_DRAFTS_2026-12-06.md  # 7 条 issue 草稿
 │   └── covergroup_design.md        # CoverGroup 设计方案
 ├── navisv/
 │   ├── config.py                   # 配置
+│   ├── path_utils.py               # 路径规范化 + alias registry
 │   ├── drivers/
-│   │   └── design_driver.py        # 统一入口
+│   │   ├── design_driver.py        # 统一入口（缓存 + single-unit）
+│   │   ├── netlist_driver.py       # slang-netlist 驱动
+│   │   ├── slang_driver.py         # slang 编译检查
+│   │   └── cache_manager.py        # 编译输入 hash 缓存
 │   ├── parsers/
-│   │   ├── ast_parser.py           # AST 解析
+│   │   ├── ast_parser.py           # AST 解析（兼容 scope/full AST）
 │   │   ├── netlist_parser.py       # 网表解析
 │   │   ├── constraint_parser.py    # 约束解析
 │   │   └── covergroup_parser.py    # 覆盖解析
 │   └── graph/
-│       ├── design_graph.py         # 信号/路径查询
+│       ├── design_graph.py         # 信号/路径查询 + 四级信号解析
+│       ├── signal_errors.py        # SignalNotFoundError / AmbiguousSignalError
+│       ├── graph_builder.py        # 图构建 + true_condition + 规范 id
+│       ├── path_tracer.py          # {result, status, error} 路径契约
+│       ├── risk_analyzer.py        # 风险分析（全图/范围双口径）
+│       ├── coverage_analyzer.py    # 条件覆盖分析
 │       ├── constraint_graph.py     # 约束查询
-│       ├── covergroup_analyzer.py  # 覆盖分析
-│       └── graph_builder.py        # 图构建 + true_condition
+│       └── covergroup_analyzer.py  # 覆盖分析
+├── scripts/
+│   ├── install_dependencies.sh     # slang + slang-netlist 一键编译
+│   └── probe_graph_health.py       # 图健康诊断（孤儿/重复段/alias）
 └── tests/
     ├── sv/                         # 测试用 SV 文件
-    ├── test_constraint_graph.py    # 43 测试
-    ├── test_covergroup.py          # 33 测试
-    ├── test_cg_constraint_check.py # 12 测试
-    ├── test_cg_quality.py          # 9 测试
-    └── test_true_condition.py      # 9 测试
+    ├── fixtures/                   # 合成 RTL fixture（elk_counter / test_sva 等）
+    └── test_*.py                   # 712 个测试（见「测试状态」）
 ```
 
 ## 环境要求
