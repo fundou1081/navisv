@@ -28,7 +28,8 @@ class PathTracer:
         self._dg = graph
         self._graph = graph.graph if hasattr(graph, "graph") else graph
         self.netlist_driver = netlist_driver
-        self._signal_conditions = graph._DesignGraph__signal_conditions if hasattr(graph, '_DesignGraph__signal_conditions') else {}
+        # F4: 使用公开 API，避免依赖 DesignGraph 的 name-mangled 私有字段
+        self._signal_conditions = graph.get_all_signal_conditions() if hasattr(graph, 'get_all_signal_conditions') else {}
 
     def trace_path(self, from_signal: str, to_signal: str, enrich: bool = True) -> Dict[str, Any]:
         """
@@ -48,7 +49,11 @@ class PathTracer:
             }
         """
         if not self.netlist_driver:
-            return {'from': from_signal, 'to': to_signal, 'path': [], 'success': False}
+            return {
+                'from': from_signal, 'to': to_signal, 'path': [], 'success': False,
+                'result': None, 'status': 'not_found',
+                'error': 'netlist driver unavailable',
+            }
 
         result = self.netlist_driver.run_path_trace(from_signal, to_signal)
 
@@ -69,11 +74,15 @@ class PathTracer:
                         node['condition_kind'] = c.get('kind')
                     break
 
+        found = bool(result['success'])
         return {
             'from': from_signal,
             'to': to_signal,
             'path': path_nodes,
-            'success': result['success']
+            'success': found,
+            'result': path_nodes if found else None,
+            'status': 'found' if found else 'not_found',
+            'error': None if found else 'netlist path trace failed',
         }
 
     def trace_full_path(self, src: str, dst: str) -> Dict[str, Any]:
@@ -158,6 +167,7 @@ class PathTracer:
             'success': False,
             'status': status,
             'error': error,
+            'result': None,
             'path': [],
             'summary': {
                 'reset_safe': False,
@@ -201,6 +211,9 @@ class PathTracer:
                 failed += 1
 
         return {
+            'result': results,
+            'status': 'found' if successful else 'not_found',
+            'error': None if successful else 'no path found in batch',
             'paths': results,
             'summary': {
                 'total_paths': len(path_specs),
@@ -293,6 +306,8 @@ class PathTracer:
             'to': dst,
             'success': True,
             'status': 'found',
+            'error': None,
+            'result': path_info,
             'path': path_info,
             'summary': {
                 'reset_safe': reset_safe,
@@ -440,6 +455,9 @@ class PathTracer:
         if not path_signals:
             return {
                 'from': src, 'to': dst, 'success': False,
+                'status': 'not_found',
+                'error': 'no path found in netlist output',
+                'result': None,
                 'path': [],
                 'summary': {'reset_safe': False, 'cross_clock': False, 'register_count': 0, 'clocks': [], 'path_length': 0}
             }
@@ -527,7 +545,8 @@ class PathTracer:
 
         return {
             'from': src, 'to': dst, 'success': True,
-            'status': 'found',
+            'status': 'found', 'error': None,
+            'result': path_info,
             'path': path_info,
             'summary': {
                 'reset_safe': reset_safe, 'cross_clock': cross_clock,
@@ -580,6 +599,9 @@ class PathTracer:
                 'to': dst,
                 'path': [],
                 'success': False,
+                'status': 'not_found',
+                'error': 'no path found in graph',
+                'result': None,
                 'summary': {'reset_safe': False, 'cross_clock': False, 'register_count': 0}
             }
 
@@ -640,7 +662,8 @@ class PathTracer:
             'to': dst,
             'path': path_info,
             'success': True,
-            'status': 'found',
+            'status': 'found', 'error': None,
+            'result': path_info,
             'summary': {
                 'reset_safe': reset_safe,
                 'cross_clock': cross_clock,

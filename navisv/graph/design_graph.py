@@ -10,6 +10,9 @@ import networkx as nx
 from typing import List, Dict, Any, Optional, Set, Tuple
 from navisv.graph.path_tracer import PathTracer
 from navisv.graph.coverage_analyzer import CoverageAnalyzer
+from navisv.graph.signal_errors import (
+    SignalResolutionError, SignalNotFoundError, AmbiguousSignalError,
+)
 
 
 class DesignGraph:
@@ -33,6 +36,20 @@ class DesignGraph:
         self.__signal_conditions = signal_conditions or {}
         self._netlist_driver = netlist_driver
 
+        # F3: GraphBuilder 把 original path 记在节点 attributes.aliases 中。
+        # 这里重建 alias -> canonical 映射，让旧 id 仍可查询。
+        self.path_aliases: Dict[str, List[str]] = {}
+        self._alias_to_node: Dict[str, str] = {}
+        for node, data in graph.nodes(data=True):
+            attrs = data.get('attributes') or {}
+            aliases = attrs.get('aliases') or data.get('aliases') or []
+            if not aliases:
+                continue
+            canonical = data.get('path', node)
+            self.path_aliases[canonical] = sorted(set(aliases))
+            for alias in aliases:
+                self._alias_to_node.setdefault(alias, canonical)
+
     def __repr__(self) -> str:
         return f"DesignGraph(nodes={self.graph.number_of_nodes()}, edges={self.graph.number_of_edges()})"
 
@@ -49,8 +66,16 @@ class DesignGraph:
         Returns:
             条件字典列表的副本（修改不影响内部状态）
         """
+        signal = self.resolve_path_alias(signal)
         raw = self.__signal_conditions.get(signal, [])
         return [dict(c) for c in raw]
+
+    def get_all_signal_conditions(self) -> Dict[str, List[Dict[str, Any]]]:
+        """获取全部条件字典的副本（F4: 避免直接访问私有属性）。"""
+        return {
+            key: [dict(c) for c in conds]
+            for key, conds in self.__signal_conditions.items()
+        }
     
     @property
     def _signal_conditions(self) -> Dict[str, List[Dict[str, Any]]]:
@@ -75,40 +100,143 @@ class DesignGraph:
         """返回所有边(去重)"""
         return list(self.graph.edges())
 
+    def resolve_path_alias(self, path: str) -> str:
+        """把旧 id / 重复前缀 id 解析为图中的规范 id。"""
+        if path in self.graph:
+            return path
+        return self._alias_to_node.get(path, path)
+
     def node_attr(self, path: str) -> Dict[str, Any]:
-        """获取节点属性"""
-        return dict(self.graph.nodes[path])
+        """获取节点属性（接受 alias）"""
+        return dict(self.graph.nodes[self.resolve_path_alias(path)])
 
     def edge_attr(self, src: str, dst: str, key: Optional[int] = None) -> Dict[str, Any]:
-        """获取边属性"""
+        """获取边属性（接受 alias）"""
+        src = self.resolve_path_alias(src)
+        dst = self.resolve_path_alias(dst)
         if key is not None:
             return dict(self.graph.edges[src, dst, key])
         return dict(self.graph.edges[src, dst])
 
     def has_node(self, path: str) -> bool:
-        """检查节点是否存在"""
-        return self.graph.has_node(path)
+        """检查节点是否存在（接受 alias）"""
+        return self.graph.has_node(self.resolve_path_alias(path))
 
     def has_edge(self, src: str, dst: str) -> bool:
-        """检查边是否存在"""
-        return self.graph.has_edge(src, dst)
+        """检查边是否存在（接受 alias）"""
+        return self.graph.has_edge(
+            self.resolve_path_alias(src), self.resolve_path_alias(dst)
+        )
+
+    # ============================================
+    # 统一信号解析 (F2)
+    # ============================================
+
+    def canonicalize_signal(self, signal: str) -> Dict[str, Any]:
+        """基于**图节点**解析信号，按 精确 → 通配 → 前缀 → 叶子名 四级匹配。
+
+        与 resolve_signal_path() 的区别：后者只查 __signal_conditions 的键，
+        没有条件信息的信号（图里存在但无条件）无法解析。本方法只看图节点，
+        因此覆盖所有可查询信号。
+
+        Args:
+            signal: 完整路径、通配符模式、前缀或叶子名
+
+        Returns:
+            {
+                'query': 原始输入,
+                'status': 'found' / 'ambiguous' / 'not_found',
+                'matches': 匹配到的真实节点 id (稳定排序),
+                'error': 失败原因 (成功为 None)
+            }
+        """
+        import fnmatch
+
+        result: Dict[str, Any] = {
+            'query': signal,
+            'status': 'not_found',
+            'matches': [],
+            'error': None,
+        }
+        nodes = list(self.graph.nodes())
+
+        # F3: 旧 id / 重复前缀 id 优先解析到规范节点
+        lookup = signal
+        if signal not in self.graph:
+            aliased = self._alias_to_node.get(signal)
+            if aliased and aliased in self.graph:
+                lookup = aliased
+                result['resolved'] = aliased
+
+        # 1. 精确匹配优先，即使叶子名有歧义也不影响
+        if lookup in self.graph:
+            result.update(status='found', matches=[lookup])
+            return result
+
+        # 2. 通配符匹配（用户显式要求多匹配）
+        if '*' in lookup or '?' in lookup:
+            matches = sorted(n for n in nodes if fnmatch.fnmatchcase(n, lookup))
+        else:
+            # 3. 前缀匹配：'top.cpu' → 'top.cpu.result'
+            matches = sorted(n for n in nodes if n.startswith(lookup + '.'))
+            if not matches:
+                # 4. 叶子名匹配：'result' → 'top.cpu.result'
+                leaf = lookup.split('.')[-1]
+                matches = sorted(n for n in nodes if n.split('.')[-1] == leaf)
+
+        if not matches:
+            result['error'] = (
+                f'signal "{signal}" not found in graph '
+                f'({len(nodes)} nodes, {self.graph.number_of_edges()} edges)'
+            )
+            return result
+
+        if len(matches) > 1:
+            result.update(
+                status='ambiguous',
+                matches=matches,
+                error=f'signal "{signal}" is ambiguous: {len(matches)} nodes match',
+            )
+        else:
+            result.update(status='found', matches=matches)
+        return result
+
+    def _resolve_signal_for_query(self, signal: str, strict: bool) -> str:
+        """查询入口共用：strict 时解析成唯一真实节点 id，否则原样返回。"""
+        if not strict:
+            return signal
+        resolution = self.canonicalize_signal(signal)
+        if resolution['status'] == 'not_found':
+            raise SignalNotFoundError(
+                resolution['error'], query=signal, status='not_found',
+            )
+        if resolution['status'] == 'ambiguous':
+            raise AmbiguousSignalError(
+                resolution['error'], query=signal,
+                candidates=resolution['matches'], status='ambiguous',
+            )
+        return resolution['matches'][0]
 
     # ============================================
     # 驱动/负载查询
     # ============================================
 
-    def get_drivers(self, signal: str) -> List[str]:
+    def get_drivers(self, signal: str, strict: bool = False) -> List[str]:
         """
         获取驱动该信号的源节点列表
 
         Args:
             signal: 信号路径或通配符模式 (如 'top.cpu.*')
+            strict: True 时未知/歧义信号抛 SignalNotFoundError /
+                AmbiguousSignalError；默认 False 保持旧行为（返回空）
 
         Returns:
             驱动该信号的源节点列表
         """
         import fnmatch
-        
+
+        signal = self._resolve_signal_for_query(signal, strict)
+
         if '*' in signal or '?' in signal:
             # 通配符模式: 合并所有匹配节点的驱动
             drivers = set()
@@ -127,18 +255,21 @@ class DesignGraph:
 
         return drivers
 
-    def get_loads(self, signal: str) -> List[str]:
+    def get_loads(self, signal: str, strict: bool = False) -> List[str]:
         """
         获取该信号驱动的负载节点列表
 
         Args:
             signal: 信号路径或通配符模式 (如 'top.cpu.*')
+            strict: True 时未知/歧义信号显式报错；默认 False 保持旧行为
 
         Returns:
             被该信号驱动的节点列表
         """
         import fnmatch
-        
+
+        signal = self._resolve_signal_for_query(signal, strict)
+
         if '*' in signal or '?' in signal:
             # 通配符模式: 合并所有匹配节点的负载
             loads = set()
@@ -157,12 +288,14 @@ class DesignGraph:
 
         return loads
 
-    def get_loads_with_timing(self, signal: str) -> List[Dict[str, Any]]:
+    def get_loads_with_timing(self, signal: str,
+                              strict: bool = False) -> List[Dict[str, Any]]:
         """
         获取该信号驱动的所有负载及其时序属性
 
         Args:
             signal: 信号路径
+            strict: True 时未知/歧义信号显式报错；默认 False 保持旧行为
 
         Returns:
             [
@@ -180,6 +313,7 @@ class DesignGraph:
                 ...
             ]
         """
+        signal = self._resolve_signal_for_query(signal, strict)
         if not self.graph.has_node(signal):
             return []
 
@@ -318,7 +452,9 @@ class DesignGraph:
     # Fan-in / Fan-out 锥
     # ============================================
 
-    def get_fanin_cone(self, signal: str, depth: int = 5, timing: Optional[str] = None) -> Set[str]:
+    def get_fanin_cone(self, signal: str, depth: int = 5,
+                       timing: Optional[str] = None,
+                       strict: bool = False) -> Set[str]:
         """
         获取 fan-in 锥(该信号的所有祖先)
 
@@ -326,10 +462,12 @@ class DesignGraph:
             signal: 起始信号
             depth: 最大深度
             timing: 过滤时序类型 ('combinational', 'sequential')
+            strict: True 时未知/歧义信号显式报错；默认 False 保持旧行为
 
         Returns:
             fan-in 锥中的所有节点集合
         """
+        signal = self._resolve_signal_for_query(signal, strict)
         if not self.graph.has_node(signal):
             return set()
 
@@ -356,7 +494,9 @@ class DesignGraph:
 
         return cone
 
-    def get_fanout_cone(self, signal: str, depth: int = 5, timing: Optional[str] = None) -> Set[str]:
+    def get_fanout_cone(self, signal: str, depth: int = 5,
+                        timing: Optional[str] = None,
+                        strict: bool = False) -> Set[str]:
         """
         获取 fan-out 锥(该信号驱动的所有节点)
 
@@ -364,10 +504,12 @@ class DesignGraph:
             signal: 起始信号
             depth: 最大深度
             timing: 过滤时序类型
+            strict: True 时未知/歧义信号显式报错；默认 False 保持旧行为
 
         Returns:
             fan-out 锥中的所有节点集合
         """
+        signal = self._resolve_signal_for_query(signal, strict)
         if not self.graph.has_node(signal):
             return set()
 

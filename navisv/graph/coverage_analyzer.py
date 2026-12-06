@@ -69,7 +69,7 @@ class CoverageAnalyzer:
             result['warnings'].append(f"Signal '{signal}' has no conditions")
             return result
 
-        conds = self.graph._DesignGraph__signal_conditions[condition_key]
+        conds = self.graph.get_signal_conditions(condition_key)
         result['total_conditions'] = len(conds)
 
         # 统计条件类型
@@ -166,7 +166,7 @@ class CoverageAnalyzer:
             }
         """
         if signals is None:
-            signals = [s for s, c in self.graph._DesignGraph__signal_conditions.items() if c]
+            signals = [s for s, c in self.graph.get_all_signal_conditions().items() if c]
 
         results = {}
         signals_with_redundancy = 0

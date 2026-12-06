@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from navisv.parsers import ASTParser, NetlistParser, NetlistNode, NetlistEdge
 from navisv.graph.condition_annotator import ConditionAnnotator
 from navisv.graph.ast_analyzer import ASTAnalyzer
+from navisv.path_utils import normalize_path
 
 
 # (Stage 2.6) slang AST op 枚举 → 人类可读符号
@@ -220,6 +221,8 @@ class GraphBuilder:
         # 缓存
         self._node_attrs: Dict[str, NodeAttr] = {}
         self._edge_attrs: Dict[Tuple[str, str, Any], EdgeAttr] = {}
+        # F3: canonical path -> original paths (保留旧 id 可查)
+        self._path_aliases: Dict[str, Set[str]] = {}
 
         # 符号映射: symbol_id -> (name, ast_path)
         self._symbol_to_path: Dict[str, Tuple[str, str]] = {}
@@ -232,6 +235,28 @@ class GraphBuilder:
 
 
         self._build_symbol_map()
+
+    @property
+    def signal_conditions(self) -> Dict[str, List[Dict]]:
+        """F4: 供 DesignGraph / 诊断脚本使用的公开只读入口。"""
+        return self._signal_conditions
+
+    # ------------------------------------------------------------------
+    # F3: 路径规范化 / alias 追踪
+    # ------------------------------------------------------------------
+
+    def _canonical_path(self, path: str) -> str:
+        """规范化路径，并记录 original -> canonical 的 alias。"""
+        canonical = normalize_path(path)
+        if path and path != canonical:
+            self._path_aliases.setdefault(canonical, set()).add(path)
+        return canonical
+
+    @staticmethod
+    def _is_placeholder(attr: NodeAttr) -> bool:
+        return bool(attr.attributes.get('placeholder')) or (
+            attr.kind == 'Net' and bool(attr.attributes.get('from_edge'))
+        )
 
     def _read_source_line(self, file: str, line: int, col_start: int, col_end: int) -> str:
         """从源文件读取指定范围的文本"""
@@ -276,68 +301,99 @@ class GraphBuilder:
         return ''
 
     def _build_symbol_map(self):
-        """构建符号映射表
+        """构建符号映射表（F3: 全部使用规范化路径）。
 
         从 AST NamedValue: symbol="id name" 提取 name
         从 Netlist 建立 name -> path 映射
+
+        F3 修复：旧实现无条件为每条边的 symbol.path 创建 placeholder Net 节点，
+        但 _add_edges() 只按 source/target 的 netlist id 取节点，这些 placeholder
+        永远不会被边引用，最终变成度为 0 的孤儿节点。现在只有 symbol.path 确实
+        被用作缺失路径的边端点时才创建占位节点。
         """
-        self._symbol_to_path = {}  # sym_id -> (name, ast_path)
-        self._name_to_path = {}    # signal_name -> full_path
+        self._symbol_to_path = {}  # sym_id -> (name, canonical_ast_path)
+        self._name_to_path = {}    # signal_name -> canonical_path
 
         if not self.ast or not self.ast.root:
             return
 
-        # 从 AST 收集 symbol_id -> (name, module_path)
+        # 从 AST 收集 symbol_id -> (name, canonical module_path)
         def traverse(node):
             if node.kind == 'NamedValue':
                 sym = node.attributes.get('symbol', '')
                 if sym and ' ' in sym:
                     sym_id, name = sym.split(' ', 1)
                     if sym_id not in self._symbol_to_path:
-                        self._symbol_to_path[sym_id] = (name, node.path)
+                        self._symbol_to_path[sym_id] = (
+                            name, self._canonical_path(node.path)
+                        )
             for child in node.children:
                 traverse(child)
 
         traverse(self.ast.root)
 
-        # 从 Netlist 的 named nodes 建立 name -> path 映射
+        # 从 Netlist 的 named nodes 建立 name -> canonical path 映射
         for node in self.netlist.nodes:
             if node.path:
-                # 使用完整路径作为 key
-                self._name_to_path[node.path] = node.path
-                # 也用简化的 name 作为 key(如果有重复会用第一个)
+                canonical = self._canonical_path(node.path)
+                self._name_to_path[canonical] = canonical
                 name = node.name
                 if name and name not in self._name_to_path:
-                    self._name_to_path[name] = node.path
+                    self._name_to_path[name] = canonical
 
-        # 处理边的 symbol.path 中引用但没有对应节点的情况
-        # 例如模块实例端口连接的中间信号
-        existing_paths = set(n.path for n in self.netlist.nodes)
+        existing_paths = {
+            self._canonical_path(n.path) for n in self.netlist.nodes if n.path
+        }
+
+        # 只有 source/target 没有 path、必须借 symbol.path 连边时，
+        # symbol.path 才需要对应的占位节点。
+        used_paths: Set[str] = set()
         for edge in self.netlist.edges:
-            if edge.symbol and edge.symbol.get('path'):
-                symbol_path = edge.symbol['path']
-                # 如果 symbol.path 不存在于节点中，创建一个占位符 Net 节点
-                if symbol_path and symbol_path not in existing_paths:
-                    # 解析模块路径和信号名
-                    parts = symbol_path.rsplit('.', 1)
-                    if len(parts) == 2:
-                        module_path, signal_name = parts
-                        # 创建占位符节点
-                        placeholder_node = NetlistNode(
-                            id=-1,  # 占位符用负数 ID
-                            name=signal_name,
-                            kind='Net',
-                            path=symbol_path,
-                            bounds=edge.bounds if edge.bounds != (0, 0) else (0, 0),
-                            direction='',
-                            location=edge.symbol.get('location'),
-                            value=None,
-                            attributes={'placeholder': True, 'from_edge': True}
-                        )
-                        self.netlist.nodes.append(placeholder_node)
-                        existing_paths.add(symbol_path)
-                        # 添加到 path_map
-                        self.netlist.path_map[symbol_path] = placeholder_node
+            symbol_path = edge.symbol.get('path') if edge.symbol else None
+            if not symbol_path:
+                continue
+            src_node = self.netlist.get_node_by_id(edge.source)
+            tgt_node = self.netlist.get_node_by_id(edge.target)
+            src_path = src_node.path if src_node and src_node.path else ''
+            tgt_path = tgt_node.path if tgt_node and tgt_node.path else ''
+            if not src_path:
+                src_path = symbol_path
+            if not tgt_path:
+                tgt_path = symbol_path
+            for path in (src_path, tgt_path):
+                if path:
+                    used_paths.add(self._canonical_path(path))
+
+        for edge in self.netlist.edges:
+            symbol_path = edge.symbol.get('path') if edge.symbol else None
+            if not symbol_path:
+                continue
+            canonical = self._canonical_path(symbol_path)
+            if canonical in existing_paths or canonical not in used_paths:
+                continue
+            parts = canonical.rsplit('.', 1)
+            if len(parts) != 2:
+                continue
+            module_path, signal_name = parts
+            placeholder_node = NetlistNode(
+                id=-1,  # 占位符用负数 ID
+                name=signal_name,
+                kind='Net',
+                path=canonical,
+                bounds=edge.bounds if edge.bounds != (0, 0) else (0, 0),
+                direction='',
+                location=edge.symbol.get('location'),
+                value=None,
+                attributes={
+                    'placeholder': True,
+                    'from_edge': True,
+                    'path_alias': symbol_path,
+                    'aliases': [symbol_path],
+                }
+            )
+            self.netlist.nodes.append(placeholder_node)
+            existing_paths.add(canonical)
+            self.netlist.path_map.setdefault(canonical, placeholder_node)
 
 
 
@@ -381,56 +437,96 @@ class GraphBuilder:
         """添加 Named Nodes (Port + State + Net)"""
         # 先添加 State 节点(更高优先级)
         for state in self.netlist.get_registers():
+            state_path = self._canonical_path(state.path)
             attr = NodeAttr(
                 name=state.name,
-                path=state.path,
+                path=state_path,
                 kind='State',
                 bit_width=state.bounds,
                 timing='sequential',
-                module=self._extract_module(state.path),
+                module=self._extract_module(state_path),
                 location=state.location,
             )
-            self._add_node(state.path, attr)
+            self._add_node(state_path, attr)
 
         # 再添加 Port 节点(如果不存在同名节点)
         for port in self.netlist.get_ports():
-            if port.path in self._node_attrs:
+            port_path = self._canonical_path(port.path)
+            if port_path in self._node_attrs:
                 continue
 
             attr = NodeAttr(
                 name=port.name,
-                path=port.path,
+                path=port_path,
                 kind='Port',
                 bit_width=port.bounds,
                 direction=port.direction,
                 timing='combinational',
-                module=self._extract_module(port.path),
+                module=self._extract_module(port_path),
                 location=port.location,
             )
-            self._add_node(port.path, attr)
+            self._add_node(port_path, attr)
 
-        # 添加 Net 类型的 placeholder 节点(模块实例端口连接信号)
+        # 添加 Net 类型的 placeholder 节点(仅当边端点确实缺失路径)
         for node in self.netlist.nodes:
-            if node.kind == 'Net' and node.attributes.get('placeholder') and node.path not in self._node_attrs:
+            if node.kind == 'Net' and node.attributes.get('placeholder'):
+                node_path = self._canonical_path(node.path)
+                if node_path in self._node_attrs:
+                    continue
                 attr = NodeAttr(
                     name=node.name,
-                    path=node.path,
+                    path=node_path,
                     kind='Net',
                     bit_width=node.bounds,
                     timing='combinational',
-                    module=self._extract_module(node.path),
+                    module=self._extract_module(node_path),
                     location=node.location,
-                    attributes=node.attributes,
+                    attributes=dict(node.attributes),
                 )
-                self._add_node(node.path, attr)
+                self._add_node(node_path, attr)
 
-    def _add_node(self, path: str, attr: NodeAttr):
-        """添加节点到图中"""
-        if path in self.graph:
+    def _add_node(self, path: str, attr: NodeAttr) -> str:
+        """添加节点到图中；重复/别名路径收敛到同一个规范 id。
+
+        Returns:
+            实际使用的规范 id
+        """
+        canonical = self._canonical_path(path)
+        attr.path = canonical
+
+        aliases = set(self._path_aliases.get(canonical, set()))
+        if path and path != canonical:
+            aliases.add(path)
+        if aliases:
+            attr.attributes.setdefault('aliases', sorted(aliases))
+
+        if canonical in self.graph:
+            self._merge_node_attrs(canonical, attr)
+            return canonical
+
+        self.graph.add_node(canonical, **attr.to_dict())
+        self._node_attrs[canonical] = attr
+        return canonical
+
+    def _merge_node_attrs(self, canonical: str, attr: NodeAttr) -> None:
+        """同名节点合并：保留 alias，真实节点优先于 placeholder。"""
+        existing = self._node_attrs.get(canonical)
+        if existing is None:
             return
 
-        self.graph.add_node(path, **attr.to_dict())
-        self._node_attrs[path] = attr
+        old_aliases = set(existing.attributes.get('aliases', []))
+        new_aliases = set(attr.attributes.get('aliases', []))
+        all_aliases = sorted(old_aliases | new_aliases)
+        attr.attributes['aliases'] = all_aliases
+
+        if self._is_placeholder(existing) and not self._is_placeholder(attr):
+            self.graph.add_node(canonical, **attr.to_dict())
+            self._node_attrs[canonical] = attr
+            return
+
+        existing.attributes['aliases'] = all_aliases
+        self.graph.nodes[canonical]['attributes'] = existing.attributes
+        self.graph.nodes[canonical]['path'] = canonical
 
     def _add_intermediate_nodes(self):
         """(Stage 2.5/2.6) 为中间节点 (Operator/Literal) 创建图节点
@@ -842,13 +938,13 @@ class GraphBuilder:
 
             # 如果 source 没有 path 但有 symbol.path 且不等于 tgt_path,使用 symbol.path
             if not src_path and edge.symbol and edge.symbol.get('path'):
-                symbol_path = edge.symbol['path']
+                symbol_path = self._canonical_path(edge.symbol['path'])
                 if symbol_path and symbol_path != tgt_path:
                     src_path = symbol_path
 
             # 如果 target 没有 path 但有 symbol.path 且不等于 src_path,使用 symbol.path
             if not tgt_path and edge.symbol and edge.symbol.get('path'):
-                symbol_path = edge.symbol['path']
+                symbol_path = self._canonical_path(edge.symbol['path'])
                 if symbol_path and symbol_path != src_path:
                     tgt_path = symbol_path
 
@@ -859,6 +955,10 @@ class GraphBuilder:
             # 如果 source 是中间节点且没有有效 path，递归从入边获取源路径
             if not src_path and src_node.kind in ('Assignment', 'Conditional', 'Case', 'Merge'):
                 src_path = self._resolve_intermediate_path(src_node.id, intermediate_info, 'in')
+
+            # F3: 边端点同样收敛到规范 id，避免 add_edge 隐式生成假节点
+            src_path = self._canonical_path(src_path) if src_path else ''
+            tgt_path = self._canonical_path(tgt_path) if tgt_path else ''
 
             # 跳过没有有效路径的边
             if not src_path or not tgt_path:
@@ -887,6 +987,7 @@ class GraphBuilder:
                 info = intermediate_info.get(tgt_node.id)
                 if info and len(info['out']) > 1:
                     for out_tgt_path, out_symbol in info['out'][1:]:
+                        out_tgt_path = self._canonical_path(out_tgt_path) if out_tgt_path else ''
                         if out_tgt_path and out_tgt_path != src_path:
                             out_attr = EdgeAttr(
                                 edge_kind=edge.edge_kind,
@@ -1107,8 +1208,8 @@ if __name__ == '__main__':
     print(f"Summary: {builder.summary()}")
 
     print(f"\n=== Signal conditions ===")
-    print(f"Signals with conditions: {list(builder._signal_conditions.keys())}")
-    for sig, conds in builder._signal_conditions.items():
+    print(f"Signals with conditions: {list(builder.signal_conditions.keys())}")
+    for sig, conds in builder.signal_conditions.items():
         print(f"  {sig}: {conds}")
 
     print(f"\n=== Edges with conditions ===")

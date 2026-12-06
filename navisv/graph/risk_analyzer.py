@@ -52,6 +52,10 @@ class RiskReport:
     module: str
     total_nodes: int = 0
     total_edges: int = 0
+    # F3: 始终记录未过滤的原始图计数，避免与 direct graph count 混淆
+    graph_nodes: int = 0
+    graph_edges: int = 0
+    scope_filter: str = ''
     critical_nodes: int = 0
     high_risk_nodes: int = 0
     medium_risk_nodes: int = 0
@@ -86,8 +90,19 @@ class RiskAnalyzer:
         report.total_nodes = len(nodes)
         report.total_edges = sum(1 for u, v in self.G.edges() if u in nodes and v in nodes)
 
+        # F3: 区分“当前分析范围”与“原始设计图”，口径显式化
+        report.graph_nodes = self.G.number_of_nodes()
+        report.graph_edges = self.G.number_of_edges()
+        report.scope_filter = self.module_prefix or 'all'
+
         # 1. 计算全局图指标
         report.graph_metrics = self._compute_graph_metrics(nodes)
+        report.graph_metrics.update({
+            'scope': report.scope_filter,
+            'scope_filtered': bool(self.module_prefix),
+            'graph_nodes': report.graph_nodes,
+            'graph_edges': report.graph_edges,
+        })
 
         # 2. 预计算 betweenness centrality (较慢,只算一次)
         subgraph = self.G.subgraph(nodes) if self.module_prefix else self.G
@@ -559,6 +574,10 @@ def export_risk_json(report: RiskReport) -> Dict:
         'graph_metrics': report.graph_metrics,
         'summary': {
             'total_nodes': report.total_nodes,
+            'total_edges': report.total_edges,
+            'graph_nodes': report.graph_nodes,
+            'graph_edges': report.graph_edges,
+            'scope_filter': report.scope_filter,
             'critical_nodes': report.critical_nodes,
             'high_risk_nodes': report.high_risk_nodes,
             'medium_risk_nodes': report.medium_risk_nodes,
