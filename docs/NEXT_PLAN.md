@@ -21,15 +21,15 @@
 | 需求 | 现状 | 目标 |
 |------|------|------|
 | 语义 AST + 位精确 | ✅ 基于 slang | 保持 |
-| 不确定结果明确标记 | ⚠️ 有 confidence 字段但不显示 | uncertain 节点在图上用虚线/灰色标注 |
+| 不确定结果明确标记 | ✅ confidence 字段 + ELK 虚线/灰标注已实现 | 保持 |
 
 ### 2. CDC / 时序
 
 | 需求 | 现状 | 目标 |
 |------|------|------|
-| 列出所有跨时钟域路径 | ⚠️ 有 TimingAnalyzer 但 CDC 不完整 | CDC 路径列表，标注源/目标时钟域 |
+| 列出所有跨时钟域路径 | ✅ `cdc` 命令 + `cdc_analyzer.py` 已实现 | 保持；filelist 参数问题另见 |
 | 长组合链量化 | ✅ longest_path 已实现 | 显示路径层级数、节点数 |
-| 高扇出网络量化 | ❌ 只有拓扑 | 时钟/复位扇出统计: "该时钟驱动 N 个寄存器" |
+| 高扇出网络量化 | ✅ `clock-stats` 已实现 | 保持 |
 | 路径层级量化提示 | ❌ 图上无边层级标注 | 边标签显示路径深度/跳数 |
 
 ### 3. 重构 / ECO
@@ -37,7 +37,7 @@
 | 需求 | 现状 | 目标 |
 |------|------|------|
 | 改信号前看影响范围 | ✅ risk + verify-map | 已有，保持 |
-| 跨模块路径标注 | ⚠️ 模块边界追踪不完整 | 模块边界节点特殊标记，路径跨模块时加虚线 |
+| 跨模块路径标注 | ⚠️ DOT 已实现，ELK/Mermaid 未实现 | 补齐 ELK/Mermaid 跨模块虚线标注 |
 | 条件驱动显式标注 | ✅ 边 condition 已显示 | 保持，加 TRUE/FALSE 分支标签 |
 
 ### 4. SVA / Coverage
@@ -45,7 +45,7 @@
 | 需求 | 现状 | 目标 |
 |------|------|------|
 | 指出无覆盖的高风险路径 | ✅ verify-map 已实现 | 已有，保持 |
-| 约束 → Coverage 建议 | ⚠️ 有 conditions_to_coverage_suggestions | 是否生成可直接加入的 covergroup 代码段？ |
+| 约束 → Coverage 建议 | ❌ 仅有文本建议；`conditions_to_coverage_suggestions` 不存在 | 实现可粘贴的 covergroup 代码生成 |
 
 ### 5. 可视化 & 自动化
 
@@ -53,7 +53,7 @@
 |------|------|------|
 | 图能快速理解复杂模块 | ✅ DOT/Mermaid | 持续优化布局 |
 | 图更新足够自动化 | ✅ CLI 可集成 CI | 保持 |
-| uncertain 节点可见 | ❌ confidence 不显示 | P1 任务 |
+| uncertain 节点可见 | ✅ ELK 虚线/灰标注已实现 | 保持 |
 
 ---
 
@@ -82,8 +82,8 @@
 - 路径跨模块时边用虚线
 
 **⑤ 约束 → Coverage 代码生成 (P2-2)**
-- `conditions_to_coverage_suggestions()` 输出可直接粘贴的 covergroup 代码段
-- 而不只是文本建议
+- 现状：只有文本建议，`conditions_to_coverage_suggestions()` 尚不存在
+- 目标：新增该函数，输出可直接粘贴的 covergroup 代码段
 
 **⑥ 边层级标注 (P2-4, 新增)**
 - 图上每条边标注"第几跳"或路径深度
@@ -113,10 +113,10 @@
 | find-path | ✅ | ✅ |
 | risk 分析 | ✅ | ✅ |
 | verify-map | ✅ | ✅ |
-| CDC 路径列表 | ❌ | P1-1 |
-| 时钟扇出统计 | ❌ | P1-2 |
-| uncertain 标记 | ❌ | P1-3 |
-| 跨模块路径 | ⚠️ | P2-1 |
+| CDC 路径列表 | ✅ | ✅ |
+| 时钟扇出统计 | ✅ | ✅ |
+| uncertain 标记 | ✅ | ✅ |
+| 跨模块路径 | ⚠️ | P2-1（DOT 已有，ELK/Mermaid 待补） |
 | 条件 TRUE/FALSE | ✅ | ✅ |
 | Coverage 建议代码 | ❌ | P2-2 |
 | 图自动化 | ✅ | ✅ |

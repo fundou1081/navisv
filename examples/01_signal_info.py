@@ -31,7 +31,7 @@ def main():
         dd = DesignDriver([TEST_FILE], output_dir=output_dir)
         dd.build()
         dg = dd.design_graph
-        print(f"    → 加载成功，共 {len(dg._signal_conditions)} 个信号")
+        print(f"    → 加载成功，共 {len(dg.get_all_signal_conditions())} 个信号")
         
         # 查询 result 信号
         signal = 'test_signal_attributes.result'

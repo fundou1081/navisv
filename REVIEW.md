@@ -136,10 +136,10 @@ def test_single_file_build(self, test_file):
 
 ---
 
-#### 7. Graph 是一次性构建
-**问题**: `GraphBuilder.build()` 是一次性构建，后续不支持增量更新。
+#### 7. Graph 是一次性构建（整图级缓存已实现）
+**现状**: `CacheManager` + `DesignDriver` 已按编译输入 hash 缓存整张图；缓存未命中时 `build()` 仍全量构建。
 
-**建议**: 如需支持增量更新，考虑引入版本管理或脏标记机制。
+**建议**: 如需细粒度增量更新，再引入版本管理或脏标记机制。
 
 ---
 
@@ -149,9 +149,9 @@ def test_single_file_build(self, test_file):
 
 - [x] **FIX: 封装 _signal_conditions**
   - [x] 改为 name mangling 存储 `__signal_conditions`
-  - [x] 提供公开的 `get_signal_conditions(signal)` 方法
-  - [x] `_signal_conditions` 访问发出废弃警告
-  - [x] 验证修改后不影响现有功能 (43 tests passed)
+  - [x] 提供公开的 `get_signal_conditions(signal)` 与 `get_all_signal_conditions()` 方法
+  - [x] `_signal_conditions` 外部访问发出废弃警告
+  - [x] F4 清理 CLI / examples / PathTracer / CoverageAnalyzer 的私有旁路，内部调用零 DeprecationWarning
 
 - [x] **FIX: 多文件编译返回 0 节点**
   - [x] 实现方案 C: 多文件自动生成临时 filelist 调用 slang -F
@@ -174,14 +174,14 @@ def test_single_file_build(self, test_file):
 
 - [x] **IMPROVE: 测试路径可配置**
   - [x] 使用 `pytest.fixture` + `tmp_path`
-  - [x] 创建 conftest.py 定义 fixtures
-  - [x] 添加注释说明推荐用法 (43 tests passed)
+  - [x] F0 已新增合成 `uart_rtl` fixture，`tests/test_navisv.py` 中 `/tmp` 与私有 cwd 硬编码已清除
+  - [x] `NAVISV_UART_RTL_DIR` 可指向真实设计，目录不完整时相关测试 skip
 
 ### P2 - 改进建议
 
 - [ ] **ADD: 类型注解**
-  - [ ] DesignGraph 公共方法加类型注解
-  - [ ] GraphBuilder 公共方法加类型注解
+  - [x] DesignGraph 公共方法已加返回注解
+  - [ ] GraphBuilder 部分内部方法仍缺返回注解
 
 - [ ] **ARCH: 增量更新支持** (可选)
   - [ ] 评估是否需要

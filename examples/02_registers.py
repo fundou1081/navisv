@@ -31,7 +31,7 @@ def main():
         
         # 收集所有寄存器
         registers = []
-        for sig, conds in dg._signal_conditions.items():
+        for sig, conds in dg.get_all_signal_conditions().items():
             kinds = set(c.get('target_kind') for c in conds if c.get('target_kind'))
             if 'register_output' in kinds:
                 clocks = set(c.get('clock_domain') for c in conds if c.get('clock_domain'))
