@@ -172,6 +172,7 @@ class DesignDriver:
             include_dirs=self.include_dirs,
             defines=self.defines,
             params=self.params,
+            single_unit=self.single_unit,
         )
         if not entry:
             return False
@@ -242,6 +243,7 @@ class DesignDriver:
                 netlist_json=os.path.join(cache_json_dir, 'netlist.json'),
                 graph_data=pickle.dumps(self._slang_driver) if pickle_ok else b'',
                 created_at=time.time(),
+                single_unit=self.single_unit,
             )
 
             saved = 'pickle+JSON' if pickle_ok else 'JSON only'
@@ -292,6 +294,7 @@ class DesignDriver:
             include_dirs=self.include_dirs,
             defines=self.defines,
             top=self.top,
+            single_unit=self.single_unit,
             filelist=self.filelist,
             filelist_includes=self.filelist_includes,
         )
@@ -346,7 +349,7 @@ class DesignDriver:
         self._graph_builder = GraphBuilder(self._ast_parser, self._netlist_parser,
                                                self._ast_json_path, self._source_files)
         graph = self._graph_builder.build()
-        self._design_graph = DesignGraph(graph, self._graph_builder._signal_conditions, self._netlist_driver)
+        self._design_graph = DesignGraph(graph, self._graph_builder.signal_conditions, self._netlist_driver)
 
         # 构建 ConstraintGraph
         self._build_constraint_graph()

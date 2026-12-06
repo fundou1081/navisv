@@ -40,6 +40,7 @@ class NetlistDriver:
                  defines: Optional[Dict[str, str]] = None,
                  top: Optional[str] = None,
                  params: Optional[Dict[str, str]] = None,
+                 single_unit: bool = False,
                  filelist: Optional[str] = None,
                  filelist_includes: Optional[List[str]] = None):
         """
@@ -51,6 +52,7 @@ class NetlistDriver:
             defines: 宏定义
             top: 顶层模块名
             params: 参数覆盖
+            single_unit: 是否将所有文件视为同一编译单元
             filelist: filelist 文件路径 (用 slang-netlist -F 选项)
             filelist_includes: filelist 内的相对 include 目录
         """
@@ -65,6 +67,7 @@ class NetlistDriver:
         self.defines = defines or {}
         self.top = top
         self.params = params or {}
+        self.single_unit = single_unit
         self.filelist = filelist
         self.filelist_includes = filelist_includes or []
     
@@ -74,6 +77,10 @@ class NetlistDriver:
 
         # 语言标准
         cmd.extend(['--std', self.std])
+
+        # 单元模式
+        if self.single_unit:
+            cmd.append('--single-unit')
 
         # Include 路径
         for inc_dir in self.include_dirs:

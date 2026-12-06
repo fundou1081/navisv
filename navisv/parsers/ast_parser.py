@@ -11,6 +11,8 @@ import json
 from typing import Dict, List, Any, Optional
 from dataclasses import dataclass, field
 
+from navisv.path_utils import normalize_path
+
 
 @dataclass
 class ASTNode:
@@ -57,8 +59,16 @@ class ASTParser:
         return self
     
     def _build_tree(self):
-        """从 JSON 构建树结构"""
-        design = self.data.get('design', {})
+        """从 JSON 构建树结构。
+
+        兼容 slang --ast-json 的两种形状：
+        - 完整输出：{'design': {...}, 'definitions': {...}}
+        - --ast-json-scope TOP：整个 JSON 根即被选中的模块节点，
+          没有 'design' 键。旧实现取到空 dict，产生 Unknown 空树。
+        """
+        design = self.data.get('design')
+        if design is None:
+            design = self.data
         self.root = self._parse_node(design, '', 0)
     
     def _parse_node(self, obj: Dict[str, Any], parent_path: str, depth: int) -> ASTNode:
@@ -66,19 +76,22 @@ class ASTParser:
         name = obj.get('name', '') or ''
         kind = obj.get('kind', 'Unknown')
         
-        # 构建路径
-        if parent_path:
-            path = f"{parent_path}.{name}" if name else parent_path
-        else:
-            path = name
-        
+        # 构建路径（F3: AST 与 netlist 统一使用规范 id）
+        raw_path = f"{parent_path}.{name}" if parent_path and name else (parent_path or name)
+        path = normalize_path(raw_path)
+
+        attributes = {k: v for k, v in obj.items()
+                      if k not in ('name', 'kind', 'body', 'members', 'addr')}
+        if raw_path and raw_path != path:
+            # 保留原始层级路径，供诊断/回溯使用
+            attributes['path_alias'] = raw_path
+
         node = ASTNode(
             name=name,
             kind=kind,
             path=path,
             depth=depth,
-            attributes={k: v for k, v in obj.items() 
-                       if k not in ('name', 'kind', 'body', 'members', 'addr')},
+            attributes=attributes,
             location=obj.get('sourceLocation') or obj.get('location')
         )
         

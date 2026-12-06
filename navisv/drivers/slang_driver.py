@@ -12,6 +12,7 @@ import logging
 import subprocess
 import os
 import json
+import shutil
 import tempfile
 from typing import List, Optional, Dict, Any
 
@@ -299,7 +300,8 @@ class SlangDriver:
                       ignore_unknown_modules: bool = False,
                       include_dirs_extra: Optional[List[str]] = None,
                       filelist: Optional[str] = None,
-                      filelist_includes: Optional[List[str]] = None) -> Dict[str, Any]:
+                      filelist_includes: Optional[List[str]] = None,
+                      single_unit: bool = False) -> Dict[str, Any]:
         """
         快速检查源码编译状态（语法检查）
 
@@ -315,6 +317,7 @@ class SlangDriver:
             include_dirs_extra: 额外的 include 目录
             filelist: filelist 文件路径（自动使用 -F 选项）
             filelist_includes: filelist 内的相对 include 目录
+            single_unit: 是否将所有文件视为同一编译单元
 
         Returns:
             dict: {
@@ -338,7 +341,8 @@ class SlangDriver:
         
         # 处理 filelist
         cmd_files = list(files) if files else []
-        
+        auto_filelist_dir = None
+
         if filelist:
             # 使用 slang -F 选项加载 filelist
             # filelist 中的相对路径基于 filelist 文件所在目录
@@ -354,17 +358,13 @@ class SlangDriver:
         # P0-2: 多文件时自动生成临时 filelist
         elif len(cmd_files) > 1:
             # 自动生成临时 filelist，调用 slang -F
-            with tempfile.TemporaryDirectory(prefix='navisv_filelist_') as fl_dir:
-                # 创建 filelist，按文件名排序保证确定性
-                fl_path = os.path.join(fl_dir, 'auto_filelist.f')
-                with open(fl_path, 'w') as fl:
-                    for f in sorted(cmd_files):
-                        fl.write(f + '\n')
-                
-                # 使用 filelist 调用
-                cmd_files = []
-                cmd_files.append(f'-F')
-                cmd_files.append(fl_path)
+            # 注意：目录必须保留到 subprocess 结束，否则 -F 指向已删除文件
+            auto_filelist_dir = tempfile.mkdtemp(prefix='navisv_filelist_')
+            fl_path = os.path.join(auto_filelist_dir, 'auto_filelist.f')
+            with open(fl_path, 'w') as fl:
+                for f in sorted(cmd_files):
+                    fl.write(f + '\n')
+            cmd_files = ['-F', fl_path]
         
         with tempfile.TemporaryDirectory(prefix='navisv_compile_check_') as tmp_dir:
             diag_json = os.path.join(tmp_dir, 'diag.json')
@@ -373,7 +373,11 @@ class SlangDriver:
             
             # 语言标准
             cmd.extend(['--std', std])
-            
+
+            # 单元模式
+            if single_unit:
+                cmd.append('--single-unit')
+
             # Include 路径
             for inc_dir in all_include_dirs:
                 cmd.extend(['-I', inc_dir])
@@ -407,7 +411,12 @@ class SlangDriver:
                 capture_output=True,
                 text=True
             )
-            
+
+            # slang 已读完 filelist，此时才能删除临时目录
+            if auto_filelist_dir:
+                shutil.rmtree(auto_filelist_dir, ignore_errors=True)
+                auto_filelist_dir = None
+
             # 解析诊断
             diagnostics = []
             errors = []

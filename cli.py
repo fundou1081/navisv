@@ -31,7 +31,49 @@ import shutil
 
 from navisv import DesignDriver
 from navisv.config import check_tools
+from navisv.graph.signal_errors import SignalNotFoundError, AmbiguousSignalError
 
+
+def add_single_unit_option(p: argparse.ArgumentParser) -> None:
+    """给接受设计文件的子命令添加编译单元开关 (默认 False, 行为不变)。"""
+    p.add_argument(
+        '--single-unit', action=argparse.BooleanOptionalAction, default=False,
+        help='将所有设计文件视为同一编译单元 (跨文件宏/真实设计需要, 默认关闭)',
+    )
+
+
+def build_design_driver(args, files, filelist=None, **kwargs) -> DesignDriver:
+    """统一构造 DesignDriver，确保 single_unit / include / filelist 一致透传。"""
+    return DesignDriver(
+        files,
+        output_dir=kwargs.pop('output_dir'),
+        include_dirs=args.include or [],
+        filelist=filelist,
+        single_unit=getattr(args, 'single_unit', False),
+        **kwargs,
+    )
+
+
+def resolve_cli_signal(dg, signal: str) -> str:
+    """CLI 查询入口：严格解析信号名。
+
+    未命中/歧义抛异常（由 main() 统一输出候选并非 0 退出）；
+    唯一叶子名匹配自动解析到真实节点 id 并在 stderr 提示。
+    """
+    resolution = dg.canonicalize_signal(signal)
+    if resolution['status'] == 'not_found':
+        raise SignalNotFoundError(
+            resolution['error'], query=signal, status='not_found',
+        )
+    if resolution['status'] == 'ambiguous':
+        raise AmbiguousSignalError(
+            resolution['error'], query=signal,
+            candidates=resolution['matches'], status='ambiguous',
+        )
+    canonical = resolution['matches'][0]
+    if canonical != signal:
+        print(f"提示: 信号 '{signal}' 解析为 '{canonical}'", file=sys.stderr)
+    return canonical
 
 
 def _resolve_design_input(args):
@@ -121,11 +163,12 @@ def run_info(args):
     output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
     try:
         files, filelist = _resolve_design_input(args)
-        dd = DesignDriver(files, output_dir=output_dir, include_dirs=args.include or [], filelist=filelist)
+        dd = build_design_driver(args, files, filelist=filelist, output_dir=output_dir)
         dd.build()
         dg = dd.design_graph
 
-        info = dg.get_signal_info(args.signal, source=args.source or 'both')
+        signal = resolve_cli_signal(dg, args.signal)
+        info = dg.get_signal_info(signal, source=args.source or 'both')
 
         if args.json:
             print(json.dumps(info, indent=2, default=str))
@@ -149,12 +192,12 @@ def run_registers(args):
     output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
     try:
         files, filelist = _resolve_design_input(args)
-        dd = DesignDriver(files, output_dir=output_dir, include_dirs=args.include or [], filelist=filelist)
+        dd = build_design_driver(args, files, filelist=filelist, output_dir=output_dir)
         dd.build()
         dg = dd.design_graph
 
         registers = []
-        for sig, conds in dg._signal_conditions.items():
+        for sig, conds in dg.get_all_signal_conditions().items():
             kinds = set(c.get('target_kind') for c in conds if c.get('target_kind'))
             if 'register_output' in kinds:
                 clocks = set(c.get('clock_domain') for c in conds if c.get('clock_domain'))
@@ -198,7 +241,7 @@ def run_ast(args):
     output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
     try:
         files, filelist = _resolve_design_input(args)
-        dd = DesignDriver(files, output_dir=output_dir, include_dirs=args.include or [], filelist=filelist)
+        dd = build_design_driver(args, files, filelist=filelist, output_dir=output_dir)
         dd.build()
 
         ast_json = os.path.join(output_dir, 'ast.json')
@@ -230,6 +273,7 @@ def run_check(args):
             std=args.std or '1800-2017',
             top=args.top,
             ignore_unknown_modules=args.ignore_unknown,
+            single_unit=args.single_unit,
         )
     else:
         files = args.file if isinstance(args.file, list) else [args.file]
@@ -239,6 +283,7 @@ def run_check(args):
             std=args.std or '1800-2017',
             top=args.top,
             ignore_unknown_modules=args.ignore_unknown,
+            single_unit=args.single_unit,
         )
 
     if args.json:
@@ -331,6 +376,7 @@ def main():
     p = sub.add_parser('info', help='获取信号完整信息')
     p.add_argument('file', nargs='*', help='设计文件 (单/多个, 与 --filelist 互斥)')
     p.add_argument('--filelist', '-F', help='filelist 文件路径 (与 file 互斥)')
+    add_single_unit_option(p)
     p.add_argument('signal', help='信号路径')
     p.add_argument('--source', '-s', choices=['ast', 'netlist', 'both'],
                    default='both', help='数据源')
@@ -339,11 +385,13 @@ def main():
     p = sub.add_parser('registers', help='报告所有寄存器')
     p.add_argument('file', nargs='*', help='设计文件 (单/多个, 与 --filelist 互斥)')
     p.add_argument('--filelist', '-F', help='filelist 文件路径 (与 file 互斥)')
+    add_single_unit_option(p)
 
     # navisv ast <file>
     p = sub.add_parser('ast', help='生成 AST JSON')
     p.add_argument('file', nargs='*', help='设计文件 (单/多个, 与 --filelist 互斥)')
     p.add_argument('--filelist', '-F', help='filelist 文件路径 (与 file 互斥)')
+    add_single_unit_option(p)
 
     # navisv tools
     p = sub.add_parser('tools', help='检查依赖工具')
@@ -359,6 +407,7 @@ def main():
     p = sub.add_parser('trace', help='路径追踪')
     p.add_argument('file', nargs='*', help='设计文件 (单/多个, 与 --filelist 互斥)')
     p.add_argument('--filelist', '-F', help='filelist 文件路径 (与 file 互斥)')
+    add_single_unit_option(p)
     p.add_argument('src', help='起始信号')
     p.add_argument('dst', help='目标信号')
 
@@ -366,29 +415,34 @@ def main():
     p = sub.add_parser('batch-trace', help='批量路径追踪')
     p.add_argument('file', nargs='*', help='设计文件 (单/多个, 与 --filelist 互斥)')
     p.add_argument('--filelist', '-F', help='filelist 文件路径 (与 file 互斥)')
+    add_single_unit_option(p)
     p.add_argument('paths', nargs='+', help='路径对,格式: src->dst')
 
     # navisv timing <file>
     p = sub.add_parser('timing', help='时序报告')
     p.add_argument('file', nargs='*', help='设计文件 (单/多个, 与 --filelist 互斥)')
     p.add_argument('--filelist', '-F', help='filelist 文件路径 (与 file 互斥)')
+    add_single_unit_option(p)
 
     # navisv fanout <file> <signal>
     p = sub.add_parser('fanout', help='Fan-out 时序分析')
     p.add_argument('file', nargs='*', help='设计文件 (单/多个, 与 --filelist 互斥)')
     p.add_argument('--filelist', '-F', help='filelist 文件路径 (与 file 互斥)')
+    add_single_unit_option(p)
     p.add_argument('signal', help='信号路径')
 
     # navisv coverage <file> [signal]
     p = sub.add_parser('coverage', help='条件覆盖率分析')
     p.add_argument('file', nargs='*', help='设计文件 (单/多个, 与 --filelist 互斥)')
     p.add_argument('--filelist', '-F', help='filelist 文件路径 (与 file 互斥)')
+    add_single_unit_option(p)
     p.add_argument('signal', nargs='?', help='信号路径 (省略则批量分析)')
 
     # navisv dot <file>
     p = sub.add_parser('dot', help='DOT 导出 (Graphviz, 模块聚类 + CDC 高亮 + 图例)')
     p.add_argument('file', nargs='*', help='设计文件 (单/多个, 与 --filelist 互斥)')
     p.add_argument('--filelist', '-F', help='filelist 文件路径 (与 file 互斥)')
+    add_single_unit_option(p)
     p.add_argument('--subgraph', '-s', help='子图过滤模式 (如 module.*)')
     p.add_argument('--cdc-highlight', action='store_true',
                    help='CDC 路径用粉红粗边高亮')
@@ -403,6 +457,7 @@ def main():
     p = sub.add_parser('mermaid', help='Mermaid 导出 (模块分组 + CDC 高亮 + 图例)')
     p.add_argument('file', nargs='*', help='设计文件 (单/多个, 与 --filelist 互斥)')
     p.add_argument('--filelist', '-F', help='filelist 文件路径 (与 file 互斥)')
+    add_single_unit_option(p)
     p.add_argument('--subgraph', '-s', help='子图过滤模式 (如 module.*)')
     p.add_argument('--cdc-highlight', action='store_true',
                    help='CDC 路径用双线高亮 (==)')
@@ -417,6 +472,7 @@ def main():
     p = sub.add_parser('elk', help='ELK layered 可视化 (HTML/SVG/PNG)')
     p.add_argument('file', nargs='*', help='设计文件 (可多个, 或与 --filelist 互斥)')
     p.add_argument('--filelist', '-F', help='filelist 文件路径 (多文件设计, 与 file 互斥)')
+    add_single_unit_option(p)
     p.add_argument('--view', choices=['dataflow', 'controlflow', 'modules'], default='dataflow',
                    help='视图: dataflow (默认, 组合+时序路径) / controlflow (控制结构: if/case/always_ff) / modules (架构)')
     p.add_argument('--output', '-o', help='输出文件路径 (后缀决定格式: .html/.svg/.png; 默认 <file>.elk.html)')
@@ -437,6 +493,7 @@ def main():
     p = sub.add_parser('check', help='检查源码编译状态')
     p.add_argument('file', nargs='*', help='设计文件 (可多个, 或与 -F 互斥)')
     p.add_argument('--filelist', '-F', help='filelist 文件路径')
+    add_single_unit_option(p)
     p.add_argument('--std', '-s', help='语言标准 (1800-2017, 1800-2023, latest)')
     p.add_argument('--top', '-t', help='顶层模块名')
     p.add_argument('--ignore-unknown', '-i', action='store_true', help='忽略未知模块')
@@ -445,6 +502,7 @@ def main():
     p = sub.add_parser('fanin-cone', help='Fan-in 锥分析')
     p.add_argument('file', nargs='*', help='设计文件 (单/多个, 与 --filelist 互斥)')
     p.add_argument('--filelist', '-F', help='filelist 文件路径 (与 file 互斥)')
+    add_single_unit_option(p)
     p.add_argument('signal', help='信号路径')
     p.add_argument('--depth', '-d', type=int, help='深度 (默认 3)')
 
@@ -452,12 +510,14 @@ def main():
     p = sub.add_parser('constraints', help='列出所有 class 和 constraint')
     p.add_argument('file', nargs='*', help='设计文件 (单/多个, 与 --filelist 互斥)')
     p.add_argument('--filelist', '-F', help='filelist 文件路径 (与 file 互斥)')
+    add_single_unit_option(p)
     p.add_argument('--verbose', '-v', action='store_true', help='显示约束体内容')
 
     # navisv cvar <file> <variable>
     p = sub.add_parser('cvar', help='Q1: 变量在哪些 constraint 中')
     p.add_argument('file', nargs='*', help='设计文件 (单/多个, 与 --filelist 互斥)')
     p.add_argument('--filelist', '-F', help='filelist 文件路径 (与 file 互斥)')
+    add_single_unit_option(p)
     p.add_argument('variable', help='变量路径 (如 pkg.Class.var)')
     p.add_argument('--composition', '-c', action='store_true', help='包含组合关系')
     p.add_argument('--verbose', '-v', action='store_true', help='显示约束体')
@@ -466,12 +526,14 @@ def main():
     p = sub.add_parser('ccons', help='Q2: 约束影响哪些变量')
     p.add_argument('file', nargs='*', help='设计文件 (单/多个, 与 --filelist 互斥)')
     p.add_argument('--filelist', '-F', help='filelist 文件路径 (与 file 互斥)')
+    add_single_unit_option(p)
     p.add_argument('constraint', help='约束路径 (如 pkg.Class.constraint)')
 
     # navisv crel <file> <var1> <var2>
     p = sub.add_parser('crel', help='Q3: 两变量间的约束关系')
     p.add_argument('file', nargs='*', help='设计文件 (单/多个, 与 --filelist 互斥)')
     p.add_argument('--filelist', '-F', help='filelist 文件路径 (与 file 互斥)')
+    add_single_unit_option(p)
     p.add_argument('var1', help='变量1路径')
     p.add_argument('var2', help='变量2路径')
 
@@ -479,12 +541,14 @@ def main():
     p = sub.add_parser('cg-list', help='列出所有 covergroup/coverpoint/bins')
     p.add_argument('file', nargs='*', help='设计文件 (单/多个, 与 --filelist 互斥)')
     p.add_argument('--filelist', '-F', help='filelist 文件路径 (与 file 互斥)')
+    add_single_unit_option(p)
     p.add_argument('--verbose', '-v', action='store_true', help='显示 bins 详情')
 
     # navisv cg-check <file> <variable> <cg> <cp>
     p = sub.add_parser('cg-check', help='bin-constraint 一致性检查')
     p.add_argument('file', nargs='*', help='设计文件 (单/多个, 与 --filelist 互斥)')
     p.add_argument('--filelist', '-F', help='filelist 文件路径 (与 file 互斥)')
+    add_single_unit_option(p)
     p.add_argument('variable', help='变量路径')
     p.add_argument('cg', help='covergroup 名')
     p.add_argument('cp', help='coverpoint 名')
@@ -493,6 +557,7 @@ def main():
     p = sub.add_parser('cg-quality', help='coverage 质量评估')
     p.add_argument('file', nargs='*', help='设计文件 (单/多个, 与 --filelist 互斥)')
     p.add_argument('--filelist', '-F', help='filelist 文件路径 (与 file 互斥)')
+    add_single_unit_option(p)
     p.add_argument('variable', nargs='?', help='变量路径 (省略则 cg 级别评估)')
     p.add_argument('cg', nargs='?', help='covergroup 名')
     p.add_argument('cp', nargs='?', help='coverpoint 名')
@@ -502,6 +567,7 @@ def main():
     p = sub.add_parser('temporal', help='时序关系分析')
     p.add_argument('file', nargs='*', help='设计文件 (单/多个, 与 --filelist 互斥)')
     p.add_argument('--filelist', '-F', help='filelist 文件路径 (与 file 互斥)')
+    add_single_unit_option(p)
     p.add_argument('src', nargs='?', help='源信号 (省略则批量分析)')
     p.add_argument('dst', nargs='?', help='目标信号')
     p.add_argument('--depth', '-d', type=int, default=3, help='寄存器链深度')
@@ -512,6 +578,7 @@ def main():
     p = sub.add_parser('sva-align', help='SVA 时序对齐检查')
     p.add_argument('file', nargs='*', help='设计文件 (单/多个, 与 --filelist 互斥)')
     p.add_argument('--filelist', '-F', help='filelist 文件路径 (与 file 互斥)')
+    add_single_unit_option(p)
     p.add_argument('--min-latency', '-l', type=int, default=1, help='最小延迟级数')
     p.add_argument('--limit', '-n', type=int, default=20, help='显示数量')
 
@@ -519,6 +586,7 @@ def main():
     p = sub.add_parser('verify-map', help='模块验证覆盖率地图')
     p.add_argument('file', nargs='*', help='设计文件 (单/多个, 与 --filelist 互斥)')
     p.add_argument('--filelist', '-F', help='filelist 文件路径 (与 file 互斥)')
+    add_single_unit_option(p)
     p.add_argument('--module', '-m', help='模块前缀 (省略则自动检测)')
     p.add_argument('--limit', '-n', type=int, default=50, help='未覆盖信号显示数量')
 
@@ -526,6 +594,7 @@ def main():
     p = sub.add_parser('cdc', help='CDC 跨时钟域检测')
     p.add_argument('file', nargs='*', help='设计文件 (单/多个, 与 --filelist 互斥)')
     p.add_argument('--filelist', '-F', help='filelist 文件路径 (与 file 互斥)')
+    add_single_unit_option(p)
     p.add_argument('--module', '-m', help='模块前缀 (省略则自动检测)')
     p.add_argument('--limit', '-n', type=int, default=50, help='最多显示路径数')
     p.add_argument('--format', '-f', choices=['text', 'json'], default='text',
@@ -535,6 +604,7 @@ def main():
     p = sub.add_parser('clock-stats', help='时钟/复位 fan-out 统计')
     p.add_argument('file', nargs='*', help='设计文件 (单/多个, 与 --filelist 互斥)')
     p.add_argument('--filelist', '-F', help='filelist 文件路径 (与 file 互斥)')
+    add_single_unit_option(p)
     p.add_argument('--module', '-m', help='模块前缀 (省略则自动检测)')
     p.add_argument('--format', '-f', choices=['text', 'json'], default='text',
                     help='输出格式')
@@ -543,6 +613,7 @@ def main():
     p = sub.add_parser('eco', help='ECO 影响分析 (diff 或 before/after)')
     p.add_argument('file', nargs='*', help='设计文件 (单/多个, 与 --filelist 互斥)')
     p.add_argument('--filelist', '-F', help='filelist 文件路径 (与 file 互斥)')
+    add_single_unit_option(p)
     p.add_argument('--diff', help='git diff 文件路径')
     p.add_argument('--before', help='改动前文件路径 (CDC 模式)')
     p.add_argument('--after', help='改动后文件路径 (CDC 模式)')
@@ -555,7 +626,8 @@ def main():
     p = sub.add_parser('risk', help='信号风险/复杂度分析')
     p.add_argument('file', nargs='*', help='设计文件 (单/多个, 与 --filelist 互斥)')
     p.add_argument('--filelist', '-F', help='filelist 文件路径 (与 file 互斥)')
-    p.add_argument('--module', '-m', help='模块前缀 (省略则自动检测)')
+    add_single_unit_option(p)
+    p.add_argument('--module', '-m', help='模块前缀 (省略则统计全图)')
     p.add_argument('--limit', '-n', type=int, default=20, help='高风险信号显示数量')
     p.add_argument('--cdc-highlight', action='store_true',
                    help='CDC 相关路径高亮显示')
@@ -622,8 +694,20 @@ def main():
             run_risk(args)
     except Exception as e:
         print(f"错误: {e}", file=sys.stderr)
+        candidates = getattr(e, 'candidates', None)
+        if candidates:
+            print("候选信号:", file=sys.stderr)
+            for candidate in candidates[:10]:
+                print(f"  - {candidate}", file=sys.stderr)
+            if len(candidates) > 10:
+                print(f"  ... 还有 {len(candidates) - 10} 个", file=sys.stderr)
         if args.json:
-            print(json.dumps({'error': str(e)}))
+            payload = {'error': str(e)}
+            if candidates:
+                payload['candidates'] = candidates[:10]
+            if getattr(e, 'status', None):
+                payload['status'] = e.status
+            print(json.dumps(payload))
         sys.exit(1)
 
 
@@ -638,11 +722,13 @@ def run_trace(args):
     output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
     try:
         files, filelist = _resolve_design_input(args)
-        dd = DesignDriver(files, output_dir=output_dir, include_dirs=args.include or [], filelist=filelist)
+        dd = build_design_driver(args, files, filelist=filelist, output_dir=output_dir)
         dd.build()
         dg = dd.design_graph
 
-        result = dg.trace_full_path(args.src, args.dst)
+        src = resolve_cli_signal(dg, args.src)
+        dst = resolve_cli_signal(dg, args.dst)
+        result = dg.trace_full_path(src, dst)
 
         if args.json:
             print(json.dumps(result, indent=2, default=str))
@@ -676,7 +762,7 @@ def run_batch_trace(args):
     output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
     try:
         files, filelist = _resolve_design_input(args)
-        dd = DesignDriver(files, output_dir=output_dir, include_dirs=args.include or [], filelist=filelist)
+        dd = build_design_driver(args, files, filelist=filelist, output_dir=output_dir)
         dd.build()
         dg = dd.design_graph
 
@@ -685,7 +771,10 @@ def run_batch_trace(args):
         for pair in args.paths:
             parts = pair.split('->')
             if len(parts) == 2:
-                path_specs.append((parts[0].strip(), parts[1].strip()))
+                path_specs.append((
+                    resolve_cli_signal(dg, parts[0].strip()),
+                    resolve_cli_signal(dg, parts[1].strip()),
+                ))
 
         result = dg.trace_paths_batch(path_specs)
 
@@ -724,7 +813,7 @@ def run_timing(args):
     output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
     try:
         files, filelist = _resolve_design_input(args)
-        dd = DesignDriver(files, output_dir=output_dir, include_dirs=args.include or [], filelist=filelist)
+        dd = build_design_driver(args, files, filelist=filelist, output_dir=output_dir)
         dd.build()
         dg = dd.design_graph
 
@@ -755,11 +844,12 @@ def run_fanout(args):
     output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
     try:
         files, filelist = _resolve_design_input(args)
-        dd = DesignDriver(files, output_dir=output_dir, include_dirs=args.include or [], filelist=filelist)
+        dd = build_design_driver(args, files, filelist=filelist, output_dir=output_dir)
         dd.build()
         dg = dd.design_graph
 
-        loads = dg.get_loads_with_timing(args.signal)
+        signal = resolve_cli_signal(dg, args.signal)
+        loads = dg.get_loads_with_timing(signal)
 
         if args.json:
             print(json.dumps(loads, indent=2, default=str))
@@ -804,13 +894,20 @@ def run_coverage(args):
     output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
     try:
         files, filelist = _resolve_design_input(args)
-        dd = DesignDriver(files, output_dir=output_dir, include_dirs=args.include or [], filelist=filelist)
+        # argparse 对 file(nargs='*') + signal(nargs='?') 会把所有位置参数
+        # 分配给 file，signal 永远为 None。把末尾的非文件参数还原为 signal；
+        # 多个真实文件仍走批量分析。
+        if not args.signal and not filelist and len(files) > 1:
+            if not os.path.isfile(files[-1]):
+                args.signal = files.pop()
+        dd = build_design_driver(args, files, filelist=filelist, output_dir=output_dir)
         dd.build()
         dg = dd.design_graph
 
         if args.signal:
             # 单信号分析
-            coverage = dg.get_condition_coverage(args.signal)
+            signal = resolve_cli_signal(dg, args.signal)
+            coverage = dg.get_condition_coverage(signal)
 
             if args.json:
                 print(json.dumps(coverage, indent=2, default=str))
@@ -870,9 +967,8 @@ def run_dot(args):
     output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
     try:
         files, filelist = _resolve_design_input(args)
-        dd = DesignDriver(files, output_dir=output_dir,
-        include_dirs=args.include or [], cache=True,
-        filelist=filelist)
+        dd = build_design_driver(args, files, filelist=filelist,
+                                 output_dir=output_dir, cache=True)
         dd.build()
         dg = dd.design_graph
 
@@ -925,9 +1021,8 @@ def run_mermaid(args):
     output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
     try:
         files, filelist = _resolve_design_input(args)
-        dd = DesignDriver(files, output_dir=output_dir,
-        include_dirs=args.include or [], cache=True,
-        filelist=filelist)
+        dd = build_design_driver(args, files, filelist=filelist,
+                                 output_dir=output_dir, cache=True)
         dd.build()
         dg = dd.design_graph
 
@@ -1000,9 +1095,8 @@ def run_elk(args):
     output_dir = tempfile.mkdtemp(prefix='navisv_elk_')
     try:
         # cache=False: ELK 需要 GraphBuilder (dataflow graph), 不只是 DesignGraph (module hierarchy)
-        dd = DesignDriver(files, output_dir=output_dir,
-                         include_dirs=args.include or [], cache=False,
-                         filelist=args.filelist)
+        dd = build_design_driver(args, files, filelist=args.filelist,
+                                 output_dir=output_dir, cache=False)
         dd.build()
         ast = ASTParser(_glob.glob(f'{output_dir}/*ast*.json')[0]).parse()
         nl = NetlistParser(_glob.glob(f'{output_dir}/*netlist*.json')[0]).parse()
@@ -1095,12 +1189,13 @@ def run_fanin_cone(args):
     output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
     try:
         files, filelist = _resolve_design_input(args)
-        dd = DesignDriver(files, output_dir=output_dir, include_dirs=args.include or [], filelist=filelist)
+        dd = build_design_driver(args, files, filelist=filelist, output_dir=output_dir)
         dd.build()
         dg = dd.design_graph
 
         depth = args.depth or 3
-        cone = dg.get_fanin_cone(args.signal, depth=depth)
+        signal = resolve_cli_signal(dg, args.signal)
+        cone = dg.get_fanin_cone(signal, depth=depth)
 
         if args.json:
             print(json.dumps(list(cone), indent=2))
@@ -1127,7 +1222,7 @@ def run_constraints(args):
     output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
     try:
         files, filelist = _resolve_design_input(args)
-        dd = DesignDriver(files, output_dir=output_dir, include_dirs=args.include or [], filelist=filelist)
+        dd = build_design_driver(args, files, filelist=filelist, output_dir=output_dir)
         dd.build()
         cg = dd.constraint_graph
         if not cg:
@@ -1195,7 +1290,7 @@ def run_constraint_query(args):
     output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
     try:
         files, filelist = _resolve_design_input(args)
-        dd = DesignDriver(files, output_dir=output_dir, include_dirs=args.include or [], filelist=filelist)
+        dd = build_design_driver(args, files, filelist=filelist, output_dir=output_dir)
         dd.build()
         cg = dd.constraint_graph
         if not cg:
@@ -1268,7 +1363,7 @@ def run_cg_list(args):
     output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
     try:
         files, filelist = _resolve_design_input(args)
-        dd = DesignDriver(files, output_dir=output_dir, include_dirs=args.include or [], filelist=filelist)
+        dd = build_design_driver(args, files, filelist=filelist, output_dir=output_dir)
         dd.build()
         cg = dd.covergroups
         if not cg:
@@ -1320,7 +1415,7 @@ def run_cg_check(args):
     output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
     try:
         files, filelist = _resolve_design_input(args)
-        dd = DesignDriver(files, output_dir=output_dir, include_dirs=args.include or [], filelist=filelist)
+        dd = build_design_driver(args, files, filelist=filelist, output_dir=output_dir)
         dd.build()
         cg = dd.covergroups
         if not cg:
@@ -1359,7 +1454,7 @@ def run_cg_quality(args):
     output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
     try:
         files, filelist = _resolve_design_input(args)
-        dd = DesignDriver(files, output_dir=output_dir, include_dirs=args.include or [], filelist=filelist)
+        dd = build_design_driver(args, files, filelist=filelist, output_dir=output_dir)
         dd.build()
         cg = dd.covergroups
         if not cg:
@@ -1733,7 +1828,7 @@ def run_temporal(args):
     output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
     try:
         files, filelist = _resolve_design_input(args)
-        dd = DesignDriver(files, output_dir=output_dir, include_dirs=args.include or [], filelist=filelist)
+        dd = build_design_driver(args, files, filelist=filelist, output_dir=output_dir)
         dd.build()
         dg = dd.design_graph
         ta = TemporalAnalyzer(dg)
@@ -1912,7 +2007,7 @@ def run_sva_align(args):
     output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
     try:
         files, filelist = _resolve_design_input(args)
-        dd = DesignDriver(files, output_dir=output_dir, include_dirs=args.include or [], filelist=filelist)
+        dd = build_design_driver(args, files, filelist=filelist, output_dir=output_dir)
         dd.build()
         dg = dd.design_graph
 
@@ -1981,7 +2076,7 @@ def run_verify_map(args):
     output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
     try:
         files, filelist = _resolve_design_input(args)
-        dd = DesignDriver(files, output_dir=output_dir, include_dirs=args.include or [], filelist=filelist)
+        dd = build_design_driver(args, files, filelist=filelist, output_dir=output_dir)
         dd.build()
         dg = dd.design_graph
 
@@ -2100,19 +2195,13 @@ def run_risk(args):
     output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
     try:
         files, filelist = _resolve_design_input(args)
-        dd = DesignDriver(files, output_dir=output_dir, include_dirs=args.include or [], filelist=filelist)
+        dd = build_design_driver(args, files, filelist=filelist, output_dir=output_dir)
         dd.build()
         dg = dd.design_graph
 
-        # 确定模块前缀
-        module_prefix = args.module
-        if not module_prefix:
-            for n in dg.graph.nodes:
-                parts = n.split('.')
-                if len(parts) >= 2:
-                    module_prefix = parts[0]
-                    break
-
+        # F3: 不自动推断模块前缀；省略 --module 时统计整张图，
+        # 避免 risk 报数与直接数图不一致。显式 --module 仍可做范围过滤。
+        module_prefix = args.module or ''
         analyzer = RiskAnalyzer(dg, module_prefix)
         report = analyzer.analyze()
         fmt = _resolve_format(args)
@@ -2145,7 +2234,8 @@ def run_risk(args):
             print(f"\n{'='*70}")
             print(f"信号风险/复杂度分析: {report.module}")
             print(f"{'='*70}")
-            print(f"  节点: {gm['nodes']}  边: {gm['edges']}")
+            print(f"  全图: {report.graph_nodes} 节点 / {report.graph_edges} 边")
+            print(f"  当前范围 ({report.scope_filter}): {gm['nodes']} 节点 / {gm['edges']} 边")
             print(f"  强连通分量: {gm['scc_count']} (最大: {gm['scc_max_size']})")
             print(f"  是否DAG: {gm['is_dag']}")
             print(f"  平均入度: {gm['avg_in_degree']}  平均出度: {gm['avg_out_degree']}")

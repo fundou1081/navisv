@@ -125,6 +125,7 @@ class CacheManager:
         include_dirs: List[str],
         defines: Dict[str, str],
         params: Dict[str, str],
+        single_unit: bool = False,
     ) -> str:
         """基于所有影响编译内容的 hash"""
         h = hashlib.md5()
@@ -143,13 +144,16 @@ class CacheManager:
         # params
         for k, v in sorted((params or {}).items()):
             h.update(f"{k}={v}".encode())
+        # 编译单元模式会改变预处理语义，必须进入 key
+        h.update(f"single_unit={bool(single_unit)}".encode())
         return h.hexdigest()
 
     # ── 缓存查找 ────────────────────────────────────────────────────────────
 
     @classmethod
     def get(cls, files: List[str], include_dirs: List[str],
-            defines: Dict[str, str], params: Dict[str, str]) -> Optional[CacheEntry]:
+            defines: Dict[str, str], params: Dict[str, str],
+            single_unit: bool = False) -> Optional[CacheEntry]:
         """
         查找缓存条目
 
@@ -157,7 +161,7 @@ class CacheManager:
             CacheEntry 如果缓存命中且源文件未修改
             None 如果缓存未命中或源文件已修改
         """
-        cache_key = cls._compute_cache_key(files, include_dirs, defines, params)
+        cache_key = cls._compute_cache_key(files, include_dirs, defines, params, single_unit)
         source_key = cls._compute_source_key(files)
 
         conn = cls._get_db()
@@ -199,11 +203,12 @@ class CacheManager:
     def put(cls, files: List[str], include_dirs: List[str],
             defines: Dict[str, str], params: Dict[str, str],
             ast_json: str, netlist_json: str,
-            graph_data: bytes, created_at: float) -> str:
+            graph_data: bytes, created_at: float,
+            single_unit: bool = False) -> str:
         """
         保存缓存条目
         """
-        cache_key = cls._compute_cache_key(files, include_dirs, defines, params)
+        cache_key = cls._compute_cache_key(files, include_dirs, defines, params, single_unit)
         source_key = cls._compute_source_key(files)
 
         # 找最大 mtime

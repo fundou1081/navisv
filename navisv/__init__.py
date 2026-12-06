@@ -32,6 +32,9 @@ __version__ = "0.9.0"
 
 from navisv.drivers import SlangDriver, NetlistDriver, DesignDriver, from_files
 from navisv.graph import DesignGraph, ConstraintGraph
+from navisv.graph.signal_errors import (
+    SignalResolutionError, SignalNotFoundError, AmbiguousSignalError,
+)
 
 __all__ = [
     'SlangDriver',
@@ -40,4 +43,7 @@ __all__ = [
     'from_files',
     'DesignGraph',
     'ConstraintGraph',
+    'SignalResolutionError',
+    'SignalNotFoundError',
+    'AmbiguousSignalError',
 ]
