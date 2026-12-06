@@ -134,8 +134,33 @@ navisv tools
 ./scripts/install_dependencies.sh --debug         # Debug 构建
 ./scripts/install_dependencies.sh --prefix /opt/navisv/bin   # 安装到指定目录
 ./scripts/install_dependencies.sh --skip-netlist  # 只编译 slang
+./scripts/install_dependencies.sh --netlist-repo https://github.com/jameshanlon/slang-netlist.git  # 覆盖 slang-netlist 来源
 ./scripts/install_dependencies.sh --help          # 查看所有选项
+
+# 默认 slang-netlist 来源: https://github.com/jameshanlon/slang-netlist.git
+# 原 MikePopoloski/slang-netlist 已失效 (404)；上游再次迁移时用 --netlist-repo 覆盖。
 ```
+
+**编译单元与 include 语义:**
+
+```bash
+# 跨文件宏: a_defs.svh 定义 `DATA_W，b_top.sv 直接使用（没有 `include）
+# 默认多编译单元会报 unknown macro；加 --single-unit 后两个文件视为同一编译单元
+navisv check a_defs.svh b_top.sv                    # 失败
+navisv check --single-unit a_defs.svh b_top.sv      # 成功
+
+# --no-single-unit 可显式恢复默认行为；所有接受设计文件的子命令都支持该开关
+navisv registers --single-unit -F core.f        # filelist 同样支持
+```
+
+Python API 对应 `DesignDriver(files, single_unit=True)`；该开关会同时传给 slang 与 slang-netlist，并计入缓存 key，不会与默认模式串用缓存。默认 `False`，不改变现有行为。
+
+include 搜索路径有两种写法，可同时使用：
+
+- `--include DIR` / `-I DIR`：显式传入 slang（全局参数，放在子命令之前；`elk` / `eco` 也接受子命令后的 `-I`）。
+- filelist 里的 `+incdir+DIR` / `-I DIR`：由 slang `-F` 解析；相对路径基于 filelist 所在目录。
+
+两者同时出现时，`-I` 指定的目录先进入搜索路径。当前没有通用的 `--slang-arg` 原样透传参数，新增 slang 开关需要显式接线。
 
 **手动方式 (不推荐):**
 
@@ -154,7 +179,7 @@ export NAVISV_SLANG_BIN=$(pwd)/slang  # 可执行文件在项目根目录
 
 # 编译 slang-netlist (网表提取, DesignGraph 需要)
 # 注意: slang-netlist 依赖 slang, 请先编译 slang
-git clone https://github.com/MikePopoloski/slang-netlist.git
+git clone https://github.com/jameshanlon/slang-netlist.git
 cd slang-netlist && cmake -B build && cmake --build build -j$(nproc)
 export NAVISV_NETLIST_BIN=$(pwd)/build/tools/driver/slang-netlist
 ```
@@ -1004,6 +1029,7 @@ navisv cg-quality design.sv var cg cp -t data    # 质量评估
 # 编译检查
 navisv check design.sv                           # 语法检查
 navisv check -F filelist.f                       # filelist 检查
+navisv check --single-unit a.svh b.sv            # 跨文件宏/真实设计
 
 # 交互式可视化 (elkjs)
 navisv elk design.sv                             # HTML viewer (默认 dataflow)
@@ -1017,6 +1043,34 @@ navisv elk design.sv --cdc-highlight             # 高亮跨时钟域
 # 通用
 navisv --json <command>                          # JSON 输出
 ```
+
+### 信号解析与错误契约
+
+查询类命令（`info` / `trace` / `batch-trace` / `fanout` / `fanin-cone` / `coverage`）
+对信号名做**严格解析**，按 精确 → 通配 → 前缀 → 叶子名 四级匹配图节点：
+
+- 唯一叶子名（如 `busy`）自动解析到完整 id，并在 stderr 提示
+- 未命中：stderr 输出 `not found`，退出码非 0；JSON 输出 `{"status":"not_found",...}`
+- 歧义（如 `clk` 命中多个实例）：stderr 列出最多 10 个候选真实 id，退出码非 0
+
+```bash
+navisv fanin-cone design.sv rdata_xx   # rc=1，stderr: signal "rdata_xx" not found ...
+navisv fanin-cone design.sv clk        # rc=1，stderr 列出候选: uart_controller.clk 等
+navisv --json fanin-cone design.sv clk # {"error": "...", "candidates": [...], "status": "ambiguous"}
+```
+
+Python API 默认保持旧行为（未命中返回 `[]` / `set()`），需要显式失败时传 `strict=True`：
+
+```python
+from navisv import DesignGraph, SignalNotFoundError, AmbiguousSignalError
+
+dg.canonicalize_signal('busy')       # {'status':'found', 'matches':[...], 'error':None}
+dg.get_drivers('clk', strict=True)   # 未命中抛 SignalNotFoundError，歧义抛 AmbiguousSignalError
+exc.candidates                       # 真实节点 id 列表（异常对象上）
+```
+
+路径追踪返回 `{result, status, error}` 契约：`status` 为 `found` / `not_found` /
+`uncertain`；成功时 `result` 为路径节点列表，失败时为 `None` 且 `error` 给出原因。
 
 ---
 

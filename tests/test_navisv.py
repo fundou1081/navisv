@@ -17,21 +17,23 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from navisv import DesignDriver
 
 # 测试设计文件路径
-# 注意: 这些是向后兼容的硬编码路径。
-# 推荐使用 conftest.py 中定义的 fixtures 来创建临时测试文件。
-# 例如在测试函数参数中使用 test_signal_attrs_file fixture。
+# 这些常量由 _test_paths fixture 在运行时指向 conftest.py 创建的临时文件。
+# 如需用真实 UART 设计，设置 NAVISV_UART_RTL_DIR 指向含
+# uart_controller.sv / uart_tx.sv 的目录；目录不完整时相关测试会 skip。
 #
-# conftest.py 提供了以下 fixtures:
-# - test_signal_attrs_file: 临时 test_signal_attrs.sv 文件
-# - test_apb_uart_file: 临时 test_apb_uart.sv 文件  
-# - test_filelist_file: 临时 filelist 文件
-# - legacy_test_signal_attrs: '/tmp/test_signal_attrs.sv' (向后兼容)
-# - legacy_test_apb_uart: '/tmp/test_apb_uart.sv' (向后兼容)
+# conftest.py 提供: test_signal_attrs_file / test_apb_uart_file /
+# test_filelist_file / uart_rtl 等 fixtures。
 
-TEST_SIGNAL_ATTRS = '/tmp/test_signal_attrs.sv'
-UART_CONTROLLER_SV = '/tmp/UART-Implementation/TCL/UART_Controller/RTL/uart_controller.sv'
-UART_TX_SV = '/tmp/UART-Implementation/TCL/UART_Controller/RTL/uart_tx.sv'
-UART_DIR = '/tmp/UART-Implementation/TCL/UART_Controller/RTL/'
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+TEST_SIGNAL_ATTRS = '/tmp/test_signal_attrs.sv'  # 仅作占位，运行时被 fixture 覆盖
+
+
+@pytest.fixture(scope='module', autouse=True)
+def _test_paths(test_signal_attrs_file):
+    """Bind the signal-attributes design path to the tmp_path fixture."""
+    global TEST_SIGNAL_ATTRS
+    TEST_SIGNAL_ATTRS = test_signal_attrs_file
 
 
 class TestDesignDriver:
@@ -45,21 +47,21 @@ class TestDesignDriver:
             assert dd.design_graph is not None
             assert len(dd.design_graph.graph.nodes) > 0
     
-    def test_multi_file_build(self):
+    def test_multi_file_build(self, uart_rtl):
         """测试多文件构建 - 注意: 多文件可能返回 0 节点，取决于设计结构"""
         with tempfile.TemporaryDirectory(prefix='navisv_test_') as output_dir:
             # 使用单顶层模块 + include 文件的方式
-            files = [UART_CONTROLLER_SV]  # 只有一个顶层文件
+            files = [uart_rtl.controller]  # 只有一个顶层文件
             dd = DesignDriver(files, output_dir=output_dir)
             dd.build()
             # 多文件场景复杂，某些设计可能返回 0 节点
             # 只要不崩溃就认为是正常的
             assert dd.design_graph is not None
     
-    def test_build_with_include_dirs(self):
+    def test_build_with_include_dirs(self, uart_rtl):
         """测试带 include 目录的构建"""
         with tempfile.TemporaryDirectory(prefix='navisv_test_') as output_dir:
-            dd = DesignDriver([UART_CONTROLLER_SV], output_dir=output_dir, include_dirs=[UART_DIR])
+            dd = DesignDriver([uart_rtl.controller], output_dir=output_dir, include_dirs=[uart_rtl.dir])
             dd.build()
             assert dd.design_graph is not None
 
@@ -206,9 +208,9 @@ class TestTiming:
     """时序分析测试"""
     
     @pytest.fixture
-    def dg(self):
+    def dg(self, uart_rtl):
         with tempfile.TemporaryDirectory(prefix='navisv_test_') as output_dir:
-            dd = DesignDriver([UART_CONTROLLER_SV], output_dir=output_dir)
+            dd = DesignDriver([uart_rtl.controller], output_dir=output_dir)
             dd.build()
             yield dd.design_graph
     
@@ -273,9 +275,9 @@ class TestPathTracing:
     """路径追踪测试"""
     
     @pytest.fixture
-    def dg(self):
+    def dg(self, uart_rtl):
         with tempfile.TemporaryDirectory(prefix='navisv_test_') as output_dir:
-            dd = DesignDriver([UART_CONTROLLER_SV], output_dir=output_dir)
+            dd = DesignDriver([uart_rtl.controller], output_dir=output_dir)
             dd.build()
             yield dd.design_graph
     
@@ -312,9 +314,9 @@ class TestFanCones:
     """Fan-in/Fan-out 锥测试"""
     
     @pytest.fixture
-    def dg(self):
+    def dg(self, uart_rtl):
         with tempfile.TemporaryDirectory(prefix='navisv_test_') as output_dir:
-            dd = DesignDriver([UART_CONTROLLER_SV], output_dir=output_dir)
+            dd = DesignDriver([uart_rtl.controller], output_dir=output_dir)
             dd.build()
             yield dd.design_graph
     
@@ -344,9 +346,9 @@ class TestVisualization:
     """可视化导出测试"""
     
     @pytest.fixture
-    def dg(self):
+    def dg(self, uart_rtl):
         with tempfile.TemporaryDirectory(prefix='navisv_test_') as output_dir:
-            dd = DesignDriver([UART_CONTROLLER_SV], output_dir=output_dir)
+            dd = DesignDriver([uart_rtl.controller], output_dir=output_dir)
             dd.build()
             yield dd.design_graph
     
@@ -414,9 +416,9 @@ class TestSummary:
     """摘要信息测试"""
     
     @pytest.fixture
-    def dg(self):
+    def dg(self, uart_rtl):
         with tempfile.TemporaryDirectory(prefix='navisv_test_') as output_dir:
-            dd = DesignDriver([UART_CONTROLLER_SV], output_dir=output_dir)
+            dd = DesignDriver([uart_rtl.controller], output_dir=output_dir)
             dd.build()
             yield dd.design_graph
     
@@ -432,9 +434,9 @@ class TestFindNodes:
     """节点查找测试"""
     
     @pytest.fixture
-    def dg(self):
+    def dg(self, uart_rtl):
         with tempfile.TemporaryDirectory(prefix='navisv_test_') as output_dir:
-            dd = DesignDriver([UART_CONTROLLER_SV], output_dir=output_dir)
+            dd = DesignDriver([uart_rtl.controller], output_dir=output_dir)
             dd.build()
             yield dd.design_graph
     
@@ -480,10 +482,10 @@ if __name__ == '__main__':
 class TestCompileCheck:
     """编译检查测试"""
     
-    def test_compile_check_valid_file(self):
+    def test_compile_check_valid_file(self, test_signal_attrs_file):
         """测试正常文件"""
         from navisv.drivers import SlangDriver
-        result = SlangDriver.compile_check(['/tmp/test_signal_attrs.sv'])
+        result = SlangDriver.compile_check([test_signal_attrs_file])
         assert result is not None
         assert 'success' in result
         assert 'error_count' in result
@@ -491,61 +493,61 @@ class TestCompileCheck:
         assert result['success'] == True
         assert result['error_count'] == 0
     
-    def test_compile_check_invalid_file(self):
+    def test_compile_check_invalid_file(self, test_apb_uart_file):
         """测试有错误的文件"""
         from navisv.drivers import SlangDriver
-        result = SlangDriver.compile_check(['/tmp/test_apb_uart.sv'])
+        result = SlangDriver.compile_check([test_apb_uart_file])
         assert result is not None
         assert result['success'] == False
         assert result['error_count'] > 0
         assert len(result['errors']) > 0
     
-    def test_compile_check_with_include_dirs(self):
+    def test_compile_check_with_include_dirs(self, test_signal_attrs_file):
         """测试带 include 目录"""
         from navisv.drivers import SlangDriver
         result = SlangDriver.compile_check(
-            ['/tmp/test_signal_attrs.sv'],
-            include_dirs=['/tmp']
+            [test_signal_attrs_file],
+            include_dirs=[os.path.dirname(test_signal_attrs_file)]
         )
         assert result is not None
     
-    def test_compile_check_cli(self):
+    def test_compile_check_cli(self, test_signal_attrs_file):
         """测试 CLI check 命令"""
         import subprocess
         result = subprocess.run(
-            ['/usr/bin/python3', 'cli.py', 'check', '/tmp/test_signal_attrs.sv'],
+            ['/usr/bin/python3', 'cli.py', 'check', test_signal_attrs_file],
             capture_output=True,
             text=True,
-            cwd='/Users/fundou/my_dv_proj/navisv'
+            cwd=REPO_ROOT
         )
         assert result.returncode == 0
         assert '✅' in result.stdout or 'error=0' in result.stdout
     
-    def test_compile_check_filelist(self):
+    def test_compile_check_filelist(self, test_filelist_file):
         """测试 filelist 功能"""
         from navisv.drivers import SlangDriver
-        result = SlangDriver.compile_check(filelist='/tmp/test_filelist.f')
+        result = SlangDriver.compile_check(filelist=test_filelist_file)
         assert result is not None
         assert result['success'] == True
         assert result['error_count'] == 0
     
-    def test_compile_check_cli_filelist(self):
+    def test_compile_check_cli_filelist(self, test_filelist_file):
         """测试 CLI check -F filelist 命令"""
         import subprocess
         result = subprocess.run(
-            ['/usr/bin/python3', 'cli.py', 'check', '-F', '/tmp/test_filelist.f'],
+            ['/usr/bin/python3', 'cli.py', 'check', '-F', test_filelist_file],
             capture_output=True,
             text=True,
-            cwd='/Users/fundou/my_dv_proj/navisv'
+            cwd=REPO_ROOT
         )
         assert result.returncode == 0
         assert '✅' in result.stdout or 'error=0' in result.stdout
     
-    def test_compile_check_multi_files(self):
+    def test_compile_check_multi_files(self, test_signal_attrs_file):
         """测试多文件自动转 filelist"""
         from navisv.drivers import SlangDriver
         result = SlangDriver.compile_check(
-            files=['/tmp/test_signal_attrs.sv', '/tmp/test_signal_attrs.sv']
+            files=[test_signal_attrs_file, test_signal_attrs_file]
         )
         assert result is not None
         assert result['success'] == True

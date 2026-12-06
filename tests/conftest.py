@@ -5,6 +5,7 @@ pytest fixtures for navisv tests
 
 import pytest
 import os
+from types import SimpleNamespace
 
 
 @pytest.fixture(scope='session')
@@ -71,6 +72,101 @@ endmodule
 '''
 
 
+UART_TX_CONTENT = '''// Minimal synthetic UART TX used when the external UART RTL is unavailable
+module uart_tx (
+    input  logic       clk,
+    input  logic       rst_n,
+    input  logic [7:0] tx_data,
+    input  logic       tx_valid,
+    output logic       tx,
+    output logic       busy
+);
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            tx <= 1'b1;
+            busy <= 1'b0;
+        end else if (tx_valid) begin
+            tx <= tx_data[0];
+            busy <= 1'b1;
+        end else begin
+            tx <= 1'b1;
+            busy <= 1'b0;
+        end
+    end
+endmodule
+'''
+
+
+UART_CONTROLLER_CONTENT = UART_TX_CONTENT + '''
+// Minimal synthetic UART controller used when the external UART RTL is unavailable
+module uart_rx (
+    input  logic       clk,
+    input  logic       rst_n,
+    input  logic       rx,
+    output logic [7:0] rx_data,
+    output logic       rx_valid
+);
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            rx_data <= 8'h00;
+            rx_valid <= 1'b0;
+        end else begin
+            rx_data <= {rx_data[6:0], rx};
+            rx_valid <= rx;
+        end
+    end
+endmodule
+
+module uart_controller (
+    input  logic       clk,
+    input  logic       rst_n,
+    input  logic [7:0] tx_data,
+    input  logic       tx_valid,
+    input  logic       rx,
+    output logic       tx,
+    output logic [7:0] rx_data
+);
+    logic tx_busy;
+    logic rx_valid;
+
+    uart_tx uart_tx (
+        .clk(clk), .rst_n(rst_n), .tx_data(tx_data), .tx_valid(tx_valid),
+        .tx(tx), .busy(tx_busy)
+    );
+    uart_rx uart_rx (
+        .clk(clk), .rst_n(rst_n), .rx(rx), .rx_data(rx_data), .rx_valid(rx_valid)
+    );
+endmodule
+'''
+
+
+@pytest.fixture(scope='session')
+def uart_rtl(tmp_path_factory):
+    """UART RTL paths for tests.
+
+    Set NAVISV_UART_RTL_DIR to use a real design (must contain
+    uart_controller.sv and uart_tx.sv). If that directory is incomplete the
+    dependent tests skip with a clear reason instead of erroring. Otherwise a
+    minimal synthetic design is generated under tmp_path so the suite is
+    self-contained.
+    """
+    external = os.environ.get('NAVISV_UART_RTL_DIR')
+    if external:
+        controller = os.path.join(external, 'uart_controller.sv')
+        tx = os.path.join(external, 'uart_tx.sv')
+        missing = [p for p in (controller, tx) if not os.path.isfile(p)]
+        if missing:
+            pytest.skip(f'NAVISV_UART_RTL_DIR 缺少文件: {missing}')
+        return SimpleNamespace(controller=controller, tx=tx, dir=external)
+
+    rtl_dir = tmp_path_factory.mktemp('uart_rtl')
+    controller = rtl_dir / 'uart_controller.sv'
+    controller.write_text(UART_CONTROLLER_CONTENT)
+    tx = rtl_dir / 'uart_tx.sv'
+    tx.write_text(UART_TX_CONTENT)
+    return SimpleNamespace(controller=str(controller), tx=str(tx), dir=str(rtl_dir))
+
+
 @pytest.fixture(scope='session')
 def test_signal_attrs_file(tmp_path_factory, test_signal_attrs_content):
     """Create a temporary test_signal_attrs.sv file"""
@@ -124,11 +220,9 @@ def test_apb_uart_file(tmp_path_factory, test_apb_uart_content):
 
 
 @pytest.fixture(scope='session')
-def test_filelist_content():
-    """Test filelist content"""
-    return '''/tmp/test_signal_attrs.sv
-/tmp/test_signal_attrs.sv
-'''
+def test_filelist_content(test_signal_attrs_file):
+    """Test filelist content pointing at the temporary SV file"""
+    return f'{test_signal_attrs_file}\n{test_signal_attrs_file}\n'
 
 
 @pytest.fixture(scope='session')
@@ -138,31 +232,3 @@ def test_filelist_file(tmp_path_factory, test_filelist_content):
     file_path = test_dir / "test_filelist.f"
     file_path.write_text(test_filelist_content)
     return str(file_path)
-
-
-# 提供旧路径作为后备（用于向后兼容某些测试）
-@pytest.fixture(scope='session', autouse=True)
-def legacy_test_signal_attrs(test_signal_attrs_content):
-    """Legacy path for test_signal_attrs.sv"""
-    path = '/tmp/test_signal_attrs.sv'
-    with open(path, 'w') as f:
-        f.write(test_signal_attrs_content)
-    yield path
-
-
-@pytest.fixture(scope='session', autouse=True)
-def legacy_test_apb_uart(test_apb_uart_content):
-    """Legacy path for test_apb_uart.sv"""
-    path = '/tmp/test_apb_uart.sv'
-    with open(path, 'w') as f:
-        f.write(test_apb_uart_content)
-    yield path
-
-
-@pytest.fixture(scope='session', autouse=True)
-def legacy_test_filelist(test_filelist_content):
-    """Legacy path for filelist"""
-    path = '/tmp/test_filelist.f'
-    with open(path, 'w') as f:
-        f.write(test_filelist_content)
-    yield path

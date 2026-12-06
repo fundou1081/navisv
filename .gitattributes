@@ -1,0 +1,4 @@
+# 脚本与源码统一使用 LF 行尾，避免 Windows checkout 后 bash 解析失败
+*.sh  text eol=lf
+*.bash text eol=lf
+*.py  text eol=lf

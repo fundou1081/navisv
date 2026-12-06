@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# 行尾检查必须在任何函数/分支之前：CRLF 会让 `then`、`}` 等 token 失效。
+# 行末的 `#` 用于吞掉 CRLF 文件里这行的 `\r`。
+LC_ALL=C grep -q $'\r' "$0" && printf '[ERROR] 检测到 CRLF 行尾: %s；请转换为 LF 后重试 (git config core.autocrlf input && git checkout -- scripts/install_dependencies.sh)\n' "$0" >&2 && exit 1  #
 #
 # install_dependencies.sh
 # 一键编译并安装 navisv 的两个核心依赖：slang + slang-netlist
@@ -10,6 +13,7 @@
 #   ./scripts/install_dependencies.sh --skip-slang   # 跳过 slang (已编译)
 #   ./scripts/install_dependencies.sh --skip-netlist # 跳过 slang-netlist
 #   ./scripts/install_dependencies.sh --prefix DIR   # 安装到指定目录
+#   ./scripts/install_dependencies.sh --netlist-repo URL  # 覆盖 slang-netlist 仓库地址
 #   ./scripts/install_dependencies.sh --help         # 显示帮助
 #
 # 编译完成后,会自动设置环境变量并打印 export 命令。
@@ -188,6 +192,7 @@ SKIP_NETLIST=0
 PREFIX_DIR=""
 SLANG_DIR="$HOME/my_dv_proj/slang"
 NETLIST_DIR="$HOME/my_dv_proj/slang-netlist"
+NETLIST_REPO="https://github.com/jameshanlon/slang-netlist.git"
 JOBS=4  # 后面会在 detect_platform 后覆盖
 
 # ── 帮助信息 ───────────────────────────────────────────────────────────
@@ -206,6 +211,7 @@ navisv 依赖安装脚本 (跨平台: macOS / Linux / Windows)
     --prefix DIR          自定义安装目录
     --slang-dir DIR       slang 源码目录 (默认 ~/my_dv_proj/slang)
     --netlist-dir DIR     slang-netlist 源码目录 (默认 ~/my_dv_proj/slang-netlist)
+    --netlist-repo URL    slang-netlist 仓库地址 (默认 $NETLIST_REPO)
     --jobs N              并行编译数 (默认: 系统 CPU 核心数 = $JOBS)
     -h, --help            显示此帮助
 
@@ -218,6 +224,7 @@ navisv 依赖安装脚本 (跨平台: macOS / Linux / Windows)
     $0                              # 一键编译两者
     $0 --clean                      # 清理后重新编译
     $0 --skip-netlist               # 只编译 slang
+    $0 --netlist-repo URL           # 上游迁移时覆盖 slang-netlist 地址
     $0 --prefix /opt/navisv/bin     # 安装到指定目录
 
 环境变量 (可选):
@@ -236,6 +243,13 @@ while [[ $# -gt 0 ]]; do
         --prefix)       PREFIX_DIR="$2"; shift 2 ;;
         --slang-dir)    SLANG_DIR="$2"; shift 2 ;;
         --netlist-dir)  NETLIST_DIR="$2"; shift 2 ;;
+        --netlist-repo)
+            if [[ $# -lt 2 ]]; then
+                err "--netlist-repo 需要 URL 参数"
+                usage
+                exit 1
+            fi
+            NETLIST_REPO="$2"; shift 2 ;;
         --jobs)         JOBS="$2"; shift 2 ;;
         -h|--help)      usage; exit 0 ;;
         *)              err "未知参数: $1"; usage; exit 1 ;;
@@ -307,6 +321,9 @@ check_prerequisites() {
     info "并行任务数: $JOBS"
     info "slang 目录: $SLANG_DIR"
     info "slang-netlist 目录: $NETLIST_DIR"
+    if [[ $SKIP_NETLIST -eq 0 ]]; then
+        info "slang-netlist 仓库: $NETLIST_REPO"
+    fi
     if [[ -n "$PREFIX_DIR" ]]; then
         info "安装目录: $PREFIX_DIR"
     fi
@@ -324,7 +341,20 @@ clone_if_needed() {
     fi
 
     info "克隆 $repo_name 到 $target_dir"
-    git clone --depth 1 "$repo_url" "$target_dir"
+    info "仓库地址: $repo_url"
+    local clone_log
+    clone_log=$(mktemp "${TMPDIR:-/tmp}/navisv_clone.XXXXXX")
+    if ! git clone --depth 1 "$repo_url" "$target_dir" >"$clone_log" 2>&1; then
+        err "$repo_name 克隆失败: $repo_url"
+        tail -20 "$clone_log" >&2
+        rm -f "$clone_log"
+        if [[ "$repo_name" == "slang-netlist" ]]; then
+            echo "  提示: 原 MikePopoloski/slang-netlist 已失效 (404)，默认使用 jameshanlon/slang-netlist。" >&2
+            echo "  若上游再次迁移，请用 --netlist-repo <url> 覆盖。" >&2
+        fi
+        exit 1
+    fi
+    rm -f "$clone_log"
     ok "$repo_name 克隆完成"
 }
 
@@ -391,7 +421,7 @@ build_slang() {
 build_netlist() {
     section "编译 slang-netlist (网表提取工具)"
 
-    clone_if_needed "https://github.com/MikePopoloski/slang-netlist.git" "$NETLIST_DIR" "slang-netlist"
+    clone_if_needed "$NETLIST_REPO" "$NETLIST_DIR" "slang-netlist"
 
     # slang-netlist 依赖 slang, 检查 SLANG_BIN
     if [[ -z "${SLANG_BIN:-}" ]] || [[ ! -x "${SLANG_BIN}" ]]; then

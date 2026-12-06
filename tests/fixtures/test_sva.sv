@@ -139,7 +139,8 @@ module test_module (
     // 13. first_match
     // ============================================
     assert property (@(posedge clk) disable iff (!rst_n)
-        first_match(valid ##[1:$]) |-> ack);
+        // 有界延迟：slang 11 不支持 ##[1:$] 无界延迟
+        first_match(##[1:8] valid) |-> ack);
 
     // ============================================
     // 14. eventually
