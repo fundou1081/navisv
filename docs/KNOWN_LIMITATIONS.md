@@ -82,6 +82,11 @@
     命中判定只看内容 hash（`source_key`）；改回 mtime 判定会破坏 C6 确定性。
 15. **`--json` 覆盖**：`ast` / `tools` / `cache` / `elk` 在 C8 后也输出 envelope；
     命令面门禁会阻止 `print(f.read())` 一类的裸 stdout JSON 旁路重新出现。
+16. **命令入口**：项目没有 pip 安装入口，`navisv` 命令由仓库自带 `bin/navisv` 提供；
+    需 `source .navisv_env`（或手动把 `bin/` 加入 PATH），否则请用 `./bin/navisv`
+    或 `python3 cli.py`。缺 `networkx` 时 wrapper 会打印当前解释器路径与安装命令。
+17. **首次安装**：`docs/GETTING_STARTED.md` 是从零到第一条真实命令的实跑流程；
+    使用 `--prefix DIR` 时 `.navisv_env` 指向安装目录里的二进制，而非源码编译目录。
 
 ## 4. 变更规则
 

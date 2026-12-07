@@ -94,3 +94,9 @@
   计划各阶段记录中残留的「未 commit / 未 push」同理均为当时的执行快照。
 - 仍与发布状态无关地保持开放：真实语料与跨工具链确定性维持 `unverified`；
   7 条 GitHub issue 仍为本地草稿，未创建真实 issue。
+
+> **后续补记（2026-12-07，首次使用流程确认）**：新增 `bin/navisv` 命令入口、
+> `requirements.txt`、`docs/GETTING_STARTED.md`（实跑验证的从零流程）与
+> `tests/test_first_use.py`（7 项机械回归），并修正 `install_dependencies.sh` 的
+> `--prefix` 环境变量指向。全量测试由 **811 → 818 passed**；上文 811 为 C0–C8
+> 交付当时的验收快照，保留不改。

@@ -20,9 +20,9 @@
 
 | ID | 宣称（出处） | 证据等级 | 复现命令 | 状态 |
 |----|--------------|----------|----------|------|
-| C-01 | 全量测试 **811 passed**（README:7 badge、README 测试状态章节） | `fixture` | `python3 -m pytest -q` | ✅ verified 2026-12-07（本工作区，miniconda Python 3.11，全量 811 passed） |
-| C-02 | 测试状态表分模块数量合计 811（README 测试状态章节） | `fixture` | `python3 -m pytest -q --collect-only`（末行汇总） | ✅ verified（C5–C8 新增 52 项已计入） |
-| C-03 | 项目结构注释「811 个测试」（README:1264） | `fixture` | 同 C-01 | ✅ verified（C6 修正原先残留的 759） |
+| C-01 | 全量测试 **818 passed**（README:7 badge、README 测试状态章节） | `fixture` | `python3 -m pytest -q` | ✅ verified 2026-12-07（本工作区，miniconda Python 3.11，全量 818 passed） |
+| C-02 | 测试状态表分模块数量合计 818（README 测试状态章节） | `fixture` | `python3 -m pytest -q --collect-only`（末行汇总） | ✅ verified（C5–C8 + 首次上手新增 59 项已计入） |
+| C-03 | 项目结构注释「818 个测试」（README:1264） | `fixture` | 同 C-01 | ✅ verified（C6 修正原先残留的 759） |
 | C-04 | 「9 大能力模块，覆盖 RTL 设计分析完整链路」（README:376） | `unverified` | 无：「能力模块」无机器可读定义，也无计数器 | ⚠️ 散文式宣称，不参与契约；如需保留请给出可枚举清单 |
 | C-05 | 命令面共 **30** 条命令（`capabilities --json`，基线文件） | `snapshot` | `python cli.py --json capabilities`（读 `result.commands` 长度）；`python scripts/check_command_surface.py` | ✅ verified 2026-12-07 |
 | C-06 | 「27 个含 `--filelist` 的子命令」（FIX_PLAN:240） | `unverified` | `python - <<'PY' ... PY`（需先定义统计口径） | ⚠️ 历史快照，未与 C5 后的命令面重新核对 |

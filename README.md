@@ -4,7 +4,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/downloads/)
-[![Tests](https://img.shields.io/badge/tests-811%20passed-brightgreen.svg)](#测试状态)
+[![Tests](https://img.shields.io/badge/tests-818%20passed-brightgreen.svg)](#测试状态)
 
 navisv 将 RTL 设计转化为结构化查询，让 AI Agent 能够直接回答：
 - 这个信号从哪来？到哪去？
@@ -24,6 +24,7 @@ navisv 将 RTL 设计转化为结构化查询，让 AI Agent 能够直接回答�
 ## 📑 目录
 
 - [🔥 杀手级应用: 验证覆盖缺口检测](#-杀手级应用-验证覆盖缺口检测)
+- [从零上手（实跑验证）](docs/GETTING_STARTED.md)
 - [快速上手](#快速上手)
   - [1. 安装依赖](#1-安装依赖)
   - [2. 5 分钟上手](#2-5-分钟上手)
@@ -94,18 +95,36 @@ Step 3: 输出待验证清单   →  "这 5 个高风险信号完全没有覆盖
 
 ### 1. 安装依赖
 
+**第 0 步 — 获取代码与 Python 依赖**（一键脚本只编译 C++ 工具链，不装 Python 依赖）:
+
+```bash
+git clone https://github.com/fundou1081/navisv.git && cd navisv
+python3 -m pip install -r requirements.txt      # 唯一运行时依赖: networkx
+python3 -c "import networkx; print(networkx.__version__)"
+```
+
+> 必须用 `python3 -m pip`，不要写裸 `pip`：两者指向不同解释器时，装完仍会报
+> `ModuleNotFoundError: No module named 'networkx'`。`bin/navisv` 遇到缺依赖会
+> 打印当前解释器路径与修复命令。
+
 **推荐方式 — 一键编译脚本 (跨平台):**
 
 ```bash
 # 编译 slang + slang-netlist (Release 模式, 自动并行)
 ./scripts/install_dependencies.sh
 
-# 编译完后 source 环境变量
+# 编译完后 source 环境变量（同时把仓库 bin/ 加进 PATH）
 source .navisv_env
 
-# 验证
-navisv tools
+# 验证（三种写法等价）
+navisv --json tools
+./bin/navisv --json tools
+python3 cli.py --json tools
 ```
+
+`navisv` 命令由仓库自带的 `bin/navisv` 提供，**不需要 pip 安装本项目**；
+未 `source .navisv_env` 时，本文后面的 `navisv ...` 示例请改用 `python3 cli.py ...`。
+完整从零流程（含实跑输出与排错表）见 [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md)。
 
 **支持的平台:**
 
@@ -169,13 +188,13 @@ include 搜索路径有两种写法，可同时使用：
 # macOS: xcode-select --install
 # Ubuntu: apt install cmake g++
 
-# Python 依赖
-pip install networkx
+# Python 依赖（用同一个解释器）
+python3 -m pip install -r requirements.txt
 
 # 编译 slang (SystemVerilog 前端)
 git clone https://github.com/MikePopoloski/slang.git
 cd slang && cmake -B build && cmake --build build -j$(nproc)
-export NAVISV_SLANG_BIN=$(pwd)/slang  # 可执行文件在项目根目录
+export NAVISV_SLANG_BIN=$(pwd)/build/bin/slang  # cmake 构建产物
 
 # 编译 slang-netlist (网表提取, DesignGraph 需要)
 # 注意: slang-netlist 依赖 slang, 请先编译 slang
@@ -184,21 +203,29 @@ cd slang-netlist && cmake -B build && cmake --build build -j$(nproc)
 export NAVISV_NETLIST_BIN=$(pwd)/build/tools/driver/slang-netlist
 ```
 
+手动方式不会生成 `.navisv_env`；回到 navisv 仓库根目录后，用
+`./bin/navisv` / `python3 cli.py` 即可，或自行把仓库 `bin/` 加入 PATH。
+
 ### 2. 5 分钟上手
 
+以下命令可直接运行：仓库自带可编译的最小设计 `examples/e2e_rtl_to_coverage.sv`，
+不需要先准备自己的 `design.sv`。换成自己的设计时把 `SV` 指过去即可。
+
 ```bash
-# 信号路径追踪: 这个信号从哪来？
-python3 cli.py trace design.sv top.src top.dst
+SV=examples/e2e_rtl_to_coverage.sv
 
-# 约束查询: 这个变量被哪些约束限制？
-python3 cli.py cvar design.sv pkg.Class.var
-
-# covergroup 检查: bin 和 constraint 一致吗？
-python3 cli.py cg-check design.sv pkg.Class.var cg_name cp_name
-
-# 语法检查
-python3 cli.py check design.sv
+python3 cli.py --json check "$SV"                 # 语法检查
+python3 cli.py --json registers "$SV"             # 寄存器列表
+python3 cli.py --json info "$SV" e2e_coverage_demo.data_in
+python3 cli.py --json trace "$SV" e2e_coverage_demo.data_in e2e_coverage_demo.data_out
+python3 cli.py --json constraints "$SV"           # 随机约束
+python3 cli.py --json cg-list "$SV"               # covergroup / coverpoint / bins
+python3 cli.py --json risk "$SV"                  # 风险分析
 ```
+
+`--json` 的 stdout 永远是同一个 envelope（`schema_version / ok / op / result /
+errors / status / scope / params`），`rc` 与 `ok` 一致；诊断日志走 stderr。
+其他命令见 [CLI 命令速查](#cli-命令速查)。
 
 ### 2.5 图形可视化 (DOT / Mermaid)
 
@@ -1219,7 +1246,7 @@ slang / slang-netlist
 
 ## 测试状态
 
-全量：**811 passed**（`python3 -m pytest -q`，2026-12）。
+全量：**818 passed**（`python3 -m pytest -q`，2026-12）。
 
 | 模块 | 测试文件 | 数量 |
 |------|---------|------|
@@ -1241,6 +1268,7 @@ slang / slang-netlist
 | 确定性 / 证据台账 / 内容 hash 缓存 | `test_contract_c6` | 14 |
 | 反事实四件套 / 机械门禁 / CI | `test_contract_c7` | 12 |
 | 命令分层 / 独立审查 / 完成契约 | `test_contract_c8` | 14 |
+| 首次安装流程 / 命令入口 / 安装脚本契约 | `test_first_use` | 7 |
 
 > 修复历史见 [docs/FIX_PLAN_2026-12-04.md](docs/FIX_PLAN_2026-12-04.md)（F0–F4 执行记录）。
 
@@ -1251,6 +1279,8 @@ slang / slang-netlist
 ```
 navisv/
 ├── cli.py                          # CLI 入口（--single-unit / 严格错误契约 / --json）
+├── bin/navisv                      # 命令入口（source .navisv_env 后可直接用 navisv）
+├── requirements.txt                # 运行时依赖：networkx
 ├── README.md                       # 本文件
 ├── FEATURE_PLAN.md                 # 功能规划
 ├── docs/
@@ -1286,15 +1316,15 @@ navisv/
 └── tests/
     ├── sv/                         # 测试用 SV 文件
     ├── fixtures/                   # 合成 RTL fixture（elk_counter / test_sva 等）
-    └── test_*.py                   # 811 个测试（见「测试状态」）
+    └── test_*.py                   # 818 个测试（见「测试状态」）
 ```
 
 ## 环境要求
 
-- Python 3.9+
-- networkx
-- slang (编译好的二进制)
-- slang-netlist (编译好的二进制)
+- Python 3.9+（实测 3.9.6 / 3.11 / 3.13 均可）
+- networkx：`python3 -m pip install -r requirements.txt`
+- slang / slang-netlist（编译好的二进制；建图类命令才需要，`check` 只需 slang）
+- 命令入口：仓库自带 `bin/navisv`，无需 pip 安装本项目
 
 ## 许可证
 

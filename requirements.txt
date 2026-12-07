@@ -1,0 +1,6 @@
+# navisv 运行时依赖（CLI 与 Python API 均需要）
+# 安装时务必使用同一个解释器，避免 pip / python3 错配：
+#   python3 -m pip install -r requirements.txt
+# 验证：
+#   python3 -c "import networkx; print(networkx.__version__)"
+networkx>=2.6

@@ -190,6 +190,8 @@ CLEAN_BUILD=0
 SKIP_SLANG=0
 SKIP_NETLIST=0
 PREFIX_DIR=""
+# 仓库根目录：.navisv_env 写入绝对路径，避免用户在别处 source 后 PATH 失效
+REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SLANG_DIR="$HOME/my_dv_proj/slang"
 NETLIST_DIR="$HOME/my_dv_proj/slang-netlist"
 NETLIST_REPO="https://github.com/jameshanlon/slang-netlist.git"
@@ -507,12 +509,15 @@ install_to_prefix() {
 
     if [[ -n "${SLANG_BIN:-}" ]] && [[ -x "$SLANG_BIN" ]]; then
         cp "$SLANG_BIN" "$PREFIX_DIR/slang${EXE_EXT}"
-        ok "已安装 slang → $PREFIX_DIR/slang${EXE_EXT}"
+        # 安装后环境变量应指向安装目录，而不是源码编译目录（--clean 后仍可用）
+        SLANG_BIN="$PREFIX_DIR/slang${EXE_EXT}"
+        ok "已安装 slang → $SLANG_BIN"
     fi
 
     if [[ -n "${NETLIST_BIN:-}" ]] && [[ -x "$NETLIST_BIN" ]]; then
         cp "$NETLIST_BIN" "$PREFIX_DIR/slang-netlist${EXE_EXT}"
-        ok "已安装 slang-netlist → $PREFIX_DIR/slang-netlist${EXE_EXT}"
+        NETLIST_BIN="$PREFIX_DIR/slang-netlist${EXE_EXT}"
+        ok "已安装 slang-netlist → $NETLIST_BIN"
     fi
 }
 
@@ -527,6 +532,9 @@ write_env_file() {
 
 export NAVISV_SLANG_BIN="${SLANG_BIN:-}"
 export NAVISV_NETLIST_BIN="${NETLIST_BIN:-}"
+export NAVISV_HOME="$REPO_ROOT"
+# 仓库自带的 CLI 入口；source 后即可直接使用 navisv 命令
+export PATH="$REPO_ROOT/bin:\$PATH"
 EOF
 
     ok "环境变量文件已生成"
@@ -543,7 +551,7 @@ print_summary() {
     echo "  slang-netlist: ${NETLIST_BIN:-N/A}"
     echo ""
 
-    echo "下次使用 navisv 前,请设置环境变量:"
+    echo "下次使用 navisv 前,请设置环境变量 (同时把 bin/navisv 加入 PATH):"
     echo ""
     echo -e "  ${GREEN}source .navisv_env${NC}    # 当前会话"
     echo ""
@@ -551,6 +559,7 @@ print_summary() {
     echo ""
     echo "  export NAVISV_SLANG_BIN=\"${SLANG_BIN:-}\""
     echo "  export NAVISV_NETLIST_BIN=\"${NETLIST_BIN:-}\""
+    echo "  export PATH=\"$REPO_ROOT/bin:\$PATH\""
     echo ""
 
     # Windows 额外提示
@@ -570,12 +579,14 @@ print_summary() {
         info "验证 navisv 配置..."
         export NAVISV_SLANG_BIN="$SLANG_BIN"
         export NAVISV_NETLIST_BIN="$NETLIST_BIN"
+        # 本仓库自带 bin/navisv；这里只确认入口可用，不代替用户做工具链检查
+        # （缺 Python 依赖时 command -v 仍能命中，误报成工具链故障会误导排查）。
+        export PATH="$REPO_ROOT/bin:$PATH"
         if command -v navisv &>/dev/null; then
-            if navisv tools 2>&1 | grep -q "✓\|✅"; then
-                ok "navisv 工具检查通过"
-            fi
+            ok "navisv 命令已可用: $REPO_ROOT/bin/navisv"
+            info "下一步: 'python3 -m pip install -r requirements.txt' 后运行 'navisv --json tools'"
         else
-            info "提示: 安装 navisv 后运行 'navisv tools' 验证"
+            warn "未找到 $REPO_ROOT/bin/navisv；可用 'python3 cli.py --json tools' 验证"
         fi
     fi
 }
