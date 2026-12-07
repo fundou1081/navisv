@@ -4,7 +4,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/downloads/)
-[![Tests](https://img.shields.io/badge/tests-712%20passed-brightgreen.svg)](#测试状态)
+[![Tests](https://img.shields.io/badge/tests-811%20passed-brightgreen.svg)](#测试状态)
 
 navisv 将 RTL 设计转化为结构化查询，让 AI Agent 能够直接回答：
 - 这个信号从哪来？到哪去？
@@ -616,7 +616,7 @@ agt.mon.ap -> cov.imp
 
 ### 示例 10: OpenTitan UART 分析 (真实 IP)
 
-分析 OpenTitan 的 UART IP 模块（40 个依赖文件，2290 节点）：
+分析 OpenTitan 的 UART IP 模块（示例历史数据：40 个依赖文件、2290 节点；证据等级 runtime / 本机语料，见 CLAIMS.md）：
 
 ```python
 from navisv import DesignDriver
@@ -680,7 +680,7 @@ with tempfile.TemporaryDirectory() as od:
     print(f'status={r["status"]} path={len(r["path"])} 跳')  # found, 15 跳
 ```
 
-> 完整示例见 `examples/opentitan_example.py`
+> 完整示例见 `examples/opentitan_example.md`（本机 OpenTitan 语料不在发布物中，数字见 [CLAIMS.md](docs/CLAIMS.md)）
 
 ### 示例 11: 端到端 RTL → Constraint → Coverage 分析
 
@@ -698,9 +698,9 @@ cg = dd.constraint_graph
 ca = dd._covergroup_analyzer
 
 # 1. 信号分析
-loads = dg.get_loads('e2e_coverage_demo.data_in')  # 6 个负载
+loads = dg.get_loads('e2e_coverage_demo.data_in')  # 3 个负载（fixture 实测）
 r = dg.trace_path('e2e_coverage_demo.data_in', 'e2e_coverage_demo.data_out')
-print(f'路径: {r["success"]} hops={len(r["path"])}')  # True, 5 跳
+print(f'路径: {r["success"]} hops={len(r["path"])}')  # True, 7 跳（fixture 实测）
 
 # 2. 约束分析
 for cls in cg.get_classes():
@@ -946,7 +946,7 @@ $ navisv elk tests/fixtures/elk_counter.sv -o counter.png
 
 输入端口 (clk, rst_n, enable) 垂直对齐在最左列, count State 在右, 中间是 operators (`!`, `if`, `<=`, `+`, merge, merge) 和 4'b0 literal。
 
-### 4 种视图对比
+### 3 种视图对比
 
 | 视图 | CLI flag | elkjs 算法 | 数据来源 | 何时用 |
 |------|---------|-----------|---------|--------|
@@ -954,7 +954,9 @@ $ navisv elk tests/fixtures/elk_counter.sv -o counter.png
 | **controlflow** | `--view controlflow` | `layered` | 关闭 FF 边过滤 | 看 always_ff 触发链 |
 | **modules** | `--view modules` | `layered` | 复用 dataflow | 看模块层级 |
 
-### 10  个选项详解
+> C5 口径：controlflow / modules 尚未提供独立边语义，输出中 `view_semantics=dataflow-reuse` 明示复用关系。
+
+### 9 个选项详解
 
 ```
 navisv elk <file.sv> [options]
@@ -1053,8 +1055,85 @@ navisv batch-trace design.sv pairs.txt           # 批量路径追踪
 navisv coverage design.sv top.reg                # 条件覆盖分析
 
 # 通用
+navisv capabilities --json                       # 机器可读能力清单 + 显式不支持项
+navisv capabilities trace                        # 查询单个 op 是否支持
 navisv --json <command>                          # JSON 输出（错误含 candidates/status）
+navisv dot design.sv -o graph.dot --dry-run      # 预览写操作，不落盘
+navisv --json dot design.sv                      # scope 里带视图裁剪口径
 ```
+
+### JSON envelope（C0）
+
+`--json` 输出统一为 versioned envelope，业务数据全部放在 `result`：
+
+```json
+{
+  "schema_version": "1.0",
+  "ok": true,
+  "op": "check",
+  "result": { "success": true },
+  "errors": [],
+  "status": "ok",
+  "scope": {},
+  "params": {}
+}
+```
+
+错误路径复用异常 `to_dict()`，`errors[].error_code` 来自封闭词汇表
+（`E_SIGNAL_NOT_FOUND` / `E_AMBIGUOUS_SIGNAL` / `E_HANDLER_FAILED` 等）。
+Python API：`from navisv import make_envelope, ERROR_CODES, STATUSES`。
+
+**canonical ID（C4）**：旧 id / 重复前缀 id 通过 `resolve_path_alias()` 收敛，
+默认 API 也解析；条件匹配多义时可用 `get_all_conditions(signal, strict=True)`
+获取候选，不再静默取最短。
+命令面基线 `docs/command_surface_baseline.json` 与门禁 `scripts/check_command_surface.py`
+防止命令集合和输出形状无声漂移。
+
+已知限制随版本发布在 [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md)，
+机器可读版本由 `capabilities --json` 提供；不支持项返回 `E_UNSUPPORTED_OP`。
+
+**失败语义（C1）**：退出码与 envelope 一致——`ok=true` → rc=0，`ok=false` → rc=1；
+operational failure（文件缺失、编译失败、工具不可用）均 rc=1，未知/歧义信号带
+`E_SIGNAL_NOT_FOUND` / `E_AMBIGUOUS_SIGNAL` 与候选列表。`navisv check` 编译失败现在
+rc=1（此前为 0）。
+
+**四态与截断（C2）**：降级图/依赖缺失时状态为 `unknown`（不是 `not_found`）；
+`fanin-cone` 等有界枚举的截断信息进入 `envelope.scope`；`risk` 报告带
+`degraded/degradation_reasons`；`sva-align` 抽样口径显式输出，SVA 解析器缺失时
+`status=unknown` 而非「未覆盖」。
+
+**口径与只读安全（C5）**：
+
+- `-o` / `--dry-run` 可写在子命令前或后；输出路径在参数解析后立即校验，
+  不能覆盖任一输入源文件/filelist，扩展名白名单 `.json/.dot/.mmd/.html/.svg/.png`，
+  违例返回 `E_INVALID_REQUEST` + rc=1；`--dry-run` 只打印预览不写盘。
+- `dot` / `mermaid --json` 的 `envelope.scope` 声明 `mode=bounded-view`、
+  `truncated`、`truncation_reason` 与节点/边覆盖率（默认 200 节点 / 500 边）。
+- 路径结果的 `mode` 为封闭集合 `structural` / `data` / `none` / `unknown`，
+  `source` 标明证据来源；`verify-map` 的名称猜测改由
+  `coverage_mode=name-heuristic` + `coverage_hint` 表达，`eco` 的模块名猜测标
+  `Change.module_guessed`；`elk --view controlflow/modules` 在输出中声明
+  `view_semantics=dataflow-reuse`。
+
+**确定性与证据（C6）**：`--json` 输出按 key 排序并拒绝集合类无序容器；缓存 key
+基于文件字节内容（含 include 头文件），`touch` 不改变命中结果；缓存日志只走 stderr，
+stdout 是纯 envelope。不同 `PYTHONHASHSEED` 下 `registers` / `dot --json` 逐字节一致。
+规范化图指纹见 `scripts/check_graph_fingerprint.py` 与
+`docs/graph_fingerprint_baseline.json`；所有规模/覆盖宣称的复现命令与证据等级见
+[docs/CLAIMS.md](docs/CLAIMS.md)（真实语料相关宣称仍标 `unverified`）。
+
+**机械门禁与完成契约（C7/C8）**：`scripts/check_all.py` 统一跑命令面棘轮、
+规范化图指纹基线、契约不变量 repo/self-test 四道门禁；`scripts/check_contract_invariants.py`
+对每个检查器验证 true-positive / true-negative / mutation / independent-oracle，
+关掉检查逻辑后自检必须变红。CI 见 `.github/workflows/contract-gate.yml`。
+命令分层注册表 `docs/command_tiers.json` 把 30 条命令登记到五个封闭层级
+`core` / `view` / `exp` / `dev` / `out`（当前 `core` 23 / `view` 4 / `dev` 3，
+`exp` 与 `out` 为空）；未登记子命令由 argparse 先拒绝，注册表漂移由运行时
+`E_INVALID_REQUEST` 兜底；`exp` 命令默认拒绝、需 `--allow-experimental`
+（当前无 exp 命令）。独立审查存档与完成判定清单见
+[docs/INDEPENDENT_REVIEW_2026-12-07.md](docs/INDEPENDENT_REVIEW_2026-12-07.md)、
+[docs/COMPLETION_CHECKLIST.md](docs/COMPLETION_CHECKLIST.md)，
+可执行门禁为 `scripts/check_completion.py`。
 
 ### 信号解析与错误契约
 
@@ -1068,7 +1147,7 @@ navisv --json <command>                          # JSON 输出（错误含 candi
 ```bash
 navisv fanin-cone design.sv rdata_xx   # rc=1，stderr: signal "rdata_xx" not found ...
 navisv fanin-cone design.sv clk        # rc=1，stderr 列出候选: uart_controller.clk 等
-navisv --json fanin-cone design.sv clk # {"error": "...", "candidates": [...], "status": "ambiguous"}
+navisv --json fanin-cone design.sv clk # envelope.errors[0].candidates + status=ambiguous
 ```
 
 Python API 默认保持旧行为（未命中返回 `[]` / `set()`），需要显式失败时传 `strict=True`：
@@ -1140,7 +1219,7 @@ slang / slang-netlist
 
 ## 测试状态
 
-全量：**712 passed**（`python3 -m pytest -q`，2026-12）。
+全量：**811 passed**（`python3 -m pytest -q`，2026-12）。
 
 | 模块 | 测试文件 | 数量 |
 |------|---------|------|
@@ -1154,6 +1233,14 @@ slang / slang-netlist
 | UVM（TB 结构 + config_db） | `test_uvm_tb` / `test_uvm_config` | 43 |
 | 调用图 | `test_call_graph` | 17 |
 | 清理与文档一致性 | `test_f4_cleanup` | 17 |
+| 输出契约 / 失败语义 / 命令面棘轮 | `test_contract_envelope` | 20 |
+| 四态结果与降级可观测 | `test_contract_c2` | 11 |
+| 能力边界与已知限制 | `test_capabilities` | 7 |
+| canonical ID 与单一概念权威 | `test_contract_c4` | 9 |
+| 口径字段 / 只读安全 / hint≠conclusion | `test_contract_c5` | 12 |
+| 确定性 / 证据台账 / 内容 hash 缓存 | `test_contract_c6` | 14 |
+| 反事实四件套 / 机械门禁 / CI | `test_contract_c7` | 12 |
+| 命令分层 / 独立审查 / 完成契约 | `test_contract_c8` | 14 |
 
 > 修复历史见 [docs/FIX_PLAN_2026-12-04.md](docs/FIX_PLAN_2026-12-04.md)（F0–F4 执行记录）。
 
@@ -1199,7 +1286,7 @@ navisv/
 └── tests/
     ├── sv/                         # 测试用 SV 文件
     ├── fixtures/                   # 合成 RTL fixture（elk_counter / test_sva 等）
-    └── test_*.py                   # 712 个测试（见「测试状态」）
+    └── test_*.py                   # 811 个测试（见「测试状态」）
 ```
 
 ## 环境要求

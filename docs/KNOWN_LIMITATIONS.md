@@ -1,0 +1,100 @@
+# navisv 已知限制（随版本发布）
+
+本文件只写**可观察的输入 → 输出/错误**，不写「某些情况可能有问题」。
+机器可读版本见 `navisv capabilities --json`；命令面基线见
+`docs/command_surface_baseline.json`。
+
+## 1. 显式不支持的操作
+
+（`navisv capabilities <op>` 返回 `E_UNSUPPORTED_OP` + rc=1）
+
+| op | 输入形态 | 结果 |
+|----|---------|------|
+| `auto-discover` | 只给顶层文件，期待自动扫描子模块 | `E_UNSUPPORTED_OP`；使用 `--filelist` 显式列出设计文件 |
+| `slang-arg-passthrough` | 期待 `--slang-arg/-D` 原样透传 slang | `E_UNSUPPORTED_OP`；新增 slang 开关需显式接线 |
+| `incremental-build` | 期待只重建变化模块 | `E_UNSUPPORTED_OP`；当前只有编译输入 hash 的整图级缓存 |
+| `real-corpus-ibex` | 期待内置 Ibex/OpenTitan 语料 | `E_UNSUPPORTED_OP`；语料不在发布物中，需在外部环境复测 |
+
+## 2. 输入约束与错误契约
+
+| 输入 | 结果 | 错误码 / 状态 |
+|------|------|---------------|
+| `file` 与 `--filelist` 同时提供 | rc=1，`ok=false` | `E_HANDLER_FAILED` |
+| 两者都不提供 | rc=1，`ok=false` | `E_HANDLER_FAILED` |
+| slang / slang-netlist 二进制缺失或不可执行 | rc=1，`ok=false`，stderr + JSON 双通道 | `E_TOOL_UNAVAILABLE` |
+| slang 进程非零返回但 diagnostics 为空（如文件不存在） | rc=1，`ok=false`，stderr 转为错误证据 | `E_HANDLER_FAILED`（业务结果 `result.success=false`） |
+| 信号 id 不存在（图完整） | rc=1，`status=not_found` | `E_SIGNAL_NOT_FOUND` |
+| 信号 id 歧义 | rc=1，`status=ambiguous`，`errors[0].candidates` 最多 10 项 | `E_AMBIGUOUS_SIGNAL` |
+| 图来自失败/降级解析 | rc=1，`status=unknown` | `E_TOOL_UNAVAILABLE` |
+| 查询 `capabilities` 的未知 op | rc=1，`ok=false` | `E_INVALID_REQUEST` |
+| `-o` 指向任一输入源文件 / filelist | rc=1，`ok=false`，源文件不被改写 | `E_INVALID_REQUEST` |
+| `-o` 使用白名单外扩展名（`.exe` 等） | rc=1，`ok=false`，不创建文件 | `E_INVALID_REQUEST` |
+| `--dry-run` + `-o` | rc=0，不写文件，stdout 带 `[dry-run]` | 无错误 |
+| 调用未在 `docs/command_tiers.json` 登记的 exp 层命令 | rc=1，`ok=false`；需显式 `--allow-experimental` | `E_UNSUPPORTED_OP` |
+| 命令已注册但未登记层级（注册表漂移） | rc=1，`ok=false`（防御性兜底） | `E_INVALID_REQUEST` |
+| 未登记子命令 | argparse 解析阶段先拒绝，rc=2，无 envelope | 无错误码 |
+| `elk -o <已存在目录>` | rc=1，`ok=false`，不写入 | `E_INVALID_REQUEST` |
+| `--format all` 且无 `-o` | stdout 只有 envelope；Mermaid/DOT 文本走 stderr | 无错误 |
+
+## 3. 语义边界
+
+1. **跨文件宏**：默认多编译单元下 `a_defs.svh` 定义的宏在 `b_top.sv` 不可见，
+   slang 报 `unknown macro`；使用 `--single-unit` 后两文件视为一个编译单元。
+   该开关默认关闭，不改变既有行为。
+2. **信号匹配**：CLI 按 精确 → 通配 → 前缀 → 叶子名 解析；唯一叶子名会自动解析
+   并在 stderr 提示。Python API 默认 `strict=False`，未命中仍返回空集合（兼容旧行为）。
+3. **有界枚举**：`fanin-cone` / `fanout-cone` 默认 work budget 10000；
+   depth 或预算耗尽时 `envelope.scope.truncated=true` 并给出 `truncation_reason`。
+   空结果不等于「确认不存在」。
+4. **风险分析**：centrality 计算异常不再静默置空，`risk` 结果带
+   `degraded/degradation_reasons`；`--module` 省略时统计全图。
+5. **SVA 对齐**：`sva-align` 只对前 10 个输入端口与前 10 个寄存器抽样，
+   `coverage.mode=sampled`；SVA 解析器缺失时 `status=unknown`，不写「未覆盖」。
+6. **输出路径**：`-o` 在解析参数后、任何编译/建图之前校验；不得指向输入源文件
+   或 filelist，扩展名白名单为 `.json/.dot/.mmd/.html/.svg/.png`（目录除外），
+   否则 `E_INVALID_REQUEST` + rc=1。`--dry-run` 只预览不写。该校验只覆盖 CLI 的
+   统一写入口，第三方 Python API 直接调用导出函数不受约束。
+7. **视图口径**：`dot` / `mermaid --json` 的 `envelope.scope` 声明
+   `mode=bounded-view`、`truncated`、`truncation_reason` 与
+   `coverage{checked_nodes,total_nodes,checked_edges,total_edges}`；
+   `dot` 默认上限 200 节点 / 500 边。JSON 结论只在覆盖范围内有效。
+8. **path 口径**：路径结果的 `mode` 取封闭集合 `structural`（图拓扑推导）/
+   `data`（netlist 数据流推导）/ `none`（判定无路径）/ `unknown`（依赖缺失），
+   `source` 标明 `graph` / `netlist` / `netlist-fallback` / `none` / `unavailable`。
+9. **hint ≠ conclusion（口径披露，非结论隔离）**：`verify-map` 按 coverpoint 名命中时
+   `has_coverage` / `verify_level` 仍保留旧语义（兼容既有消费者），但输出
+   `coverage_mode=name-heuristic`、`coverage_hint` 列出命中名，并用
+   `coverage_conclusion_source=name-heuristic` 明示该结论**来自名称启发式而非证据**；
+   `eco` 的 `Change.module_guessed` 标记文件名猜测。消费者必须读这三个字段，
+   不要把名称启发式当覆盖证明。
+10. **ELK 视图**：`--view controlflow/modules` 复用 dataflow 边语义，输出
+    `properties.view_semantics='dataflow-reuse: ...'`，不是独立的控制流/模块图。
+11. **真实语料证据**：仓库内测试使用合成 RTL fixture；README 中的规模数字
+   依赖外部 OpenTitan 路径，证据等级为 runtime，不能当 real-corpus 回归结果。
+12. **确定性边界**：`--json` 输出按 key 排序、拒绝集合类无序容器；缓存 key 只看
+   文件字节内容（含 include 头文件），`touch` 不改变命中，缓存日志只走 stderr。
+   已验证范围是仓库内合成 fixture + 本机 slang；跨 Python/slang 版本与真实语料
+   的确定性未验证，见 `docs/CLAIMS.md`。
+13. **宣称台账**：README 中每个规模/覆盖数字的证据等级与复现命令登记在
+   `docs/CLAIMS.md`；`unverified` 条目不得作为结论引用。
+
+14. **缓存 mtime 字段**：`CacheEntry.mtime` 与 DB `mtime` 列只是写入时记录的人工排查元数据，
+    命中判定只看内容 hash（`source_key`）；改回 mtime 判定会破坏 C6 确定性。
+15. **`--json` 覆盖**：`ast` / `tools` / `cache` / `elk` 在 C8 后也输出 envelope；
+    命令面门禁会阻止 `print(f.read())` 一类的裸 stdout JSON 旁路重新出现。
+
+## 4. 变更规则
+
+新增「不支持项」必须同时改：`UNSUPPORTED_OPS`（`cli.py`）、本文件、
+`docs/command_surface_baseline.json`、契约测试；只改文档不算生效。
+
+## 5. 分层与完成判定（C8）
+
+- 命令层级是封闭集合 `core / view / exp / dev / out`，注册表
+  `docs/command_tiers.json` 是唯一真相源；`capabilities --json` 输出
+  `command_tiers` / `tier_definitions`，命令面门禁会校验覆盖完整性。
+- `out` 层当前为空：任何具有对外副作用的命令新增前必须有独立审查存档与完成记录。
+- 「完成」由 `scripts/check_completion.py` 机械判定：全量测试记录、门禁结果、
+  语义契约影响说明、CLAIMS 台账、独立审查原文存档、真实语料 `unverified` 标注、
+  发布状态，缺一即 rc=1。详见 `docs/COMPLETION_CHECKLIST.md`。
+

@@ -1,0 +1,77 @@
+# C0–C8 契约修复完成记录（2026-12-07）
+
+本文件是 `docs/COMPLETION_CHECKLIST.md` 第 6 节要求的「完成」证据，
+由 `scripts/check_completion.py` 机械校验。状态只写已核实的事实。
+
+## 语义契约影响说明
+
+- **envelope（C0）**：`--json` 输出一次性切换为
+  `schema_version/ok/op/result/errors/status/scope/params`；旧消费者需从
+  `result` 取业务数据。文本输出与 Python API 默认行为不变。
+- **rc（C1）**：`ok=true → 0`、`ok=false → 1`，封闭例外清单为空。
+  `navisv check` 编译失败由 rc=0 改为 rc=1（可观察的破坏性变化）。
+- **状态/口径（C2/C5）**：新增 `unknown`、降级/截断/抽样/视图/路径口径字段；
+  `hint`（名称启发式、文件名猜测、ELK 视图复用）与结论字段做了**口径披露**：结论字段保留兼容语义，另加 `coverage_mode` / `coverage_hint` / `coverage_conclusion_source` 明示来源，避免把启发式当证据。
+- **错误码（C0/C3/C8）**：封闭集合 7 个；不支持项 `E_UNSUPPORTED_OP`、
+  未登记命令与非法输出路径 `E_INVALID_REQUEST`、实验命令隔离 `E_UNSUPPORTED_OP`。
+- **缓存语义（C6）**：key 从 mtime/size 改为文件字节内容 + include 头文件内容，
+  属于语义变更（旧缓存条目自然失效）；缓存日志由 stdout 移到 stderr。
+- **分层（C8）**：新增 `--allow-experimental`；`exp` 命令默认拒绝，
+  未登记命令拒绝。当前无 `exp` / `out` 层命令，因此现有 30 条命令行为不变。
+
+## 测试结果
+
+- 全量 `python3 -m pytest -q`：**811 passed**（2026-12-07，本机
+  `/Users/fundou/miniconda3/bin/python`，含 C7 的 12 个反事实测试与 C8 的 14 个分层/完成/独立审查整改测试）。
+- `git diff --check`：干净。
+- 阶段计数演进：F4 712 → C0 723 → C1 732 → C2 743 → C3 750 → C4 759 →
+  C5 771 → C6 785 → C7 797 → C8 811。
+
+## 门禁结果
+
+- `python scripts/check_all.py`：rc=0（命令面棘轮、图指纹基线、不变量 repo、
+  不变量 self-test 四道全绿）。
+- `NAVISV_DISABLE_VALIDATORS=<check> python scripts/check_contract_invariants.py --mode self-test`：
+  `signal-resolution` / `graph-health` / `f4-cleanup` 三个检查器逐一验证均 rc=1
+  （关掉检查逻辑后自检变红）。
+- `python scripts/check_completion.py`：rc=0（独立审查存档落盘后复验）。
+- CI：`.github/workflows/contract-gate.yml`，`gates` job 无需 slang；
+  `full-tests` job 仅在 slang/netlist 二进制可用时执行，否则显式 warning。
+
+## 证据台账
+
+- `docs/CLAIMS.md` 登记 21 条规模/覆盖/能力宣称，每行含证据等级、复现命令、状态。
+- 已修正与实测矛盾的历史数字：759→771→最终计数、4 种视图→3 种、10 个选项→9 个、
+  e2e 示例 6 负载/5 跳→3 负载/7 跳；补齐缺失的 `examples/e2e_rtl_to_coverage.sv`。
+- OpenTitan 40 文件 / 2290 节点 / 112 寄存器等数字标 `runtime` 且
+  `unverified as real-corpus`，不作为结论。
+
+## 真实语料
+
+- **real-corpus: unverified**。Ibex / OpenTitan 语料不在发布物中，本机路径
+  `~/my_dv_proj/opentitan/hw/` 不具可移植性；`capabilities real-corpus-ibex`
+  显式返回 `E_UNSUPPORTED_OP`。
+- **跨 Python / slang 版本确定性: unverified**。C6 的 byte-identical 验证范围是
+  本机 Python 3.11(miniconda) + 本机 slang + 仓库合成 fixture。
+- 7 条 GitHub issue 仍为本地草稿，未创建真实 issue。
+
+## 独立审查
+
+- `docs/INDEPENDENT_REVIEW_2026-12-07.md`：独立只读审查产物，含逐字原文摘录
+  （原文存档）、发现编号与未验证项。审查结论中的遗留项已如实转入本记录。
+- 审查发现的 F4 检查器过宽匹配（`PathTracer.self._signal_conditions` 误报）已在 C7 修正。
+  - 独立审查在审查当时判定「不建议合入」，列出 P1 三项（F1 存档缺失、F2 `run_ast --json` 裸打印 AST JSON、
+    F3 `run_elk`/`run_tools`/`run_cache` 缺 `--json` 分支）与 P2 七项。全部已按
+    `docs/INDEPENDENT_REVIEW_2026-12-07.md` 末尾「处置记录」逐条修复并补机械回归：
+    `run_ast` 收进 envelope、四条命令补 JSON 出口、前置/异常 rc 统一走 `exit_code_for`、
+    `coverage_conclusion_source` 明示启发式来源、ELK 目录 `-o` 拒绝且 dry-run 不再报成功、
+    `--format all` 裸图文本改走 stderr、命令面门禁新增裸 stdout JSON 旁路检测。
+    复验：`check_completion.py` rc=0，全量 811 passed。审查标「未验证」的项中，
+    806→811 全量 pytest、mutation 运行时变红、exp 运行时拒绝、-o/dry-run 动态注入
+    已有对应测试可复现；真实语料与跨工具链确定性仍保持 `unverified`。
+
+## 发布状态
+
+- **未 commit / 未 push**：C0–C8 全部改动仍在工作区（16 个 modified + 多个新增文件）。
+- 已推送的仅为 F0–F4（`950535f..7ccac01`）与 README 同步 `2b2ab4c`；
+  本记录不暗示 C0–C8 已发布。

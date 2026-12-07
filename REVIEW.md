@@ -59,15 +59,21 @@ def get_signal_conditions(self, signal: str) -> List[Dict]:
 
 **问题**: 当传入多个 `.sv` 文件时，`design_graph.graph.nodes` 返回空，但测试改成了「只要不崩溃就行」掩盖了问题。
 
-**根本原因**: 可能包括：
-- 多个 `.sv` 文件之间有依赖但没被 slang 正确解析
-- include 路径传递有问题
-- 多文件场景下 slang 需要 `--top` 指定顶层模块
+**根本原因（2026-12-07 更正）**：上面的「可能包括」是当时的推测，不是结论。
+实测根因是**编译单元语义**：slang 默认把每个 `.sv` 当作独立编译单元，
+跨文件定义的宏/包在另一个文件里不可见，且多文件需要一次性交给 slang 处理。
+修复见 F1：`--single-unit` 开关 + 自动生成临时 filelist 调用 slang `-F`，
+以及 F0 的合成 `uart_rtl` fixture。跨文件宏的可观察行为记录在
+`docs/KNOWN_LIMITATIONS.md` 第 3 节。
 
-**建议**:
-1. 调查 slang 对多文件的处理方式
-2. 如果需要 `--top`，在 DesignDriver 或 SlangDriver 中自动推断
-3. 添加错误提示：当节点为 0 时给出明确原因
+**建议（历史，已由 F1 落实）**:
+1. ~~调查 slang 对多文件的处理方式~~ → 已确认编译单元语义
+2. ~~如果需要 `--top`，自动推断~~ → 不需要 `--top`，需要单编译单元 + filelist
+3. 添加错误提示：当节点为 0 时给出明确原因 → C2 起降级图带
+   `degraded/degradation_reasons`，信号查询返回 `unknown` 而非静默写「未找到」
+
+> 本节下方 `[x] ... (43 tests passed)` / `(50 tests passed)` 是各修复当时的历史基线，
+> 不是当前测试数；当前数量见 `README.md` 测试状态与 `docs/CLAIMS.md` C-01。
 
 ---
 
