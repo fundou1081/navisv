@@ -136,9 +136,11 @@ class TestSingleUnitCli:
         proc, result = _run_cli(
             '--json', 'check', *single_unit_rtl['files'], expect_json=True,
         )
-        assert proc.returncode == 0
-        assert result['success'] is False
-        assert result['error_count'] > 0
+        # C1: 编译失败属于 operational failure -> rc=1 且 ok=false
+        assert proc.returncode == 1
+        assert result['ok'] is False
+        assert result['result']['success'] is False
+        assert result['result']['error_count'] > 0
 
     def test_check_with_flag_succeeds(self, single_unit_rtl):
         proc, result = _run_cli(
@@ -146,8 +148,8 @@ class TestSingleUnitCli:
             expect_json=True,
         )
         assert proc.returncode == 0
-        assert result['success'] is True
-        assert result['error_count'] == 0
+        assert result['result']['success'] is True
+        assert result['result']['error_count'] == 0
 
     def test_filelist_with_single_unit(self, single_unit_rtl, tmp_path):
         filelist = tmp_path / 'single_unit.f'
@@ -159,7 +161,7 @@ class TestSingleUnitCli:
             expect_json=True,
         )
         assert proc.returncode == 0
-        assert result['success'] is True
+        assert result['result']['success'] is True
 
     def test_registers_with_flag(self, single_unit_rtl):
         proc, result = _run_cli(
@@ -167,8 +169,8 @@ class TestSingleUnitCli:
             expect_json=True,
         )
         assert proc.returncode == 0
-        assert isinstance(result, list)
-        assert any(r['signal'].endswith('dout') for r in result)
+        assert isinstance(result['result'], list)
+        assert any(r['signal'].endswith('dout') for r in result['result'])
 
     def test_all_design_subcommands_expose_option(self):
         """源码中有 --filelist 的子命令，help 必须列出 --single-unit。"""
@@ -211,7 +213,7 @@ class TestIncludeSemantics:
             expect_json=True,
         )
         assert proc.returncode == 0
-        assert result['success'] is True
+        assert result['result']['success'] is True
 
     def test_cli_filelist_incdir(self, single_unit_rtl):
         proc, result = _run_cli(
@@ -219,4 +221,4 @@ class TestIncludeSemantics:
             expect_json=True,
         )
         assert proc.returncode == 0
-        assert result['success'] is True
+        assert result['result']['success'] is True

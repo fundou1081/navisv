@@ -245,8 +245,9 @@ class TestCliSignalErrors:
         )
         assert proc.returncode != 0
         assert '候选信号' in proc.stderr
-        assert len(parsed['candidates']) >= 2
-        assert all('clk' in c for c in parsed['candidates'])
+        assert parsed['schema_version'] == '1.0'
+        assert len(parsed['errors'][0]['candidates']) >= 2
+        assert all('clk' in c for c in parsed['errors'][0]['candidates'])
 
     @requires_tools
     def test_unique_leaf_autoresolves(self, uart_rtl):
