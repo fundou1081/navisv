@@ -1,0 +1,7 @@
+{
+  "baseline_source": "scripts/check_graph_fingerprint.py:reference_graph()",
+  "edge_count": 3,
+  "fingerprint_version": "1.0",
+  "node_count": 3,
+  "sha256": "c919867880980c7c6d53627d49e0b122c1acd54e039f72cf4dabc95ff08efd82"
+}

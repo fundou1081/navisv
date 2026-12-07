@@ -34,9 +34,27 @@ from navisv.drivers import SlangDriver, NetlistDriver, DesignDriver, from_files
 from navisv.graph import DesignGraph, ConstraintGraph
 from navisv.graph.signal_errors import (
     SignalResolutionError, SignalNotFoundError, AmbiguousSignalError,
+    SignalAnalysisUnavailableError,
+)
+from navisv.contracts import (
+    SCHEMA_VERSION, ERROR_CODES, STATUSES, PATH_MODES, exit_code_for, make_envelope,
+)
+from navisv.graph_fingerprint import (
+    FINGERPRINT_VERSION, canonical_graph_hash, canonical_graph_payload,
+    graph_fingerprint,
 )
 
 __all__ = [
+    'SCHEMA_VERSION',
+    'FINGERPRINT_VERSION',
+    'PATH_MODES',
+    'canonical_graph_hash',
+    'canonical_graph_payload',
+    'graph_fingerprint',
+    'ERROR_CODES',
+    'STATUSES',
+    'make_envelope',
+    'exit_code_for',
     'SlangDriver',
     'NetlistDriver',
     'DesignDriver',
@@ -46,4 +64,5 @@ __all__ = [
     'SignalResolutionError',
     'SignalNotFoundError',
     'AmbiguousSignalError',
+    'SignalAnalysisUnavailableError',
 ]

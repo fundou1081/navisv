@@ -12,7 +12,9 @@ from navisv.graph.path_tracer import PathTracer
 from navisv.graph.coverage_analyzer import CoverageAnalyzer
 from navisv.graph.signal_errors import (
     SignalResolutionError, SignalNotFoundError, AmbiguousSignalError,
+    SignalAnalysisUnavailableError,
 )
+from navisv.contracts import truncation_metadata
 
 
 class DesignGraph:
@@ -24,14 +26,20 @@ class DesignGraph:
 
     def __init__(self, graph: nx.MultiDiGraph,
                  signal_conditions: Optional[Dict[str, List[Dict]]] = None,
-                 netlist_driver=None):
+                 netlist_driver=None,
+                 degraded: bool = False,
+                 degradation_reason: Optional[str] = None):
         """
         Args:
             graph: 由 GraphBuilder 构建的 MultiDiGraph
             signal_conditions: {signal_path: [{condition, kind, source, location}]}
             netlist_driver: NetlistDriver 实例(用于 fan-in/fan-out 查询)
+            degraded: C2 — 图来自失败/降级的解析，查询结论只能是 unknown
+            degradation_reason: 降级原因
         """
         self.graph = graph
+        self.degraded = bool(degraded)
+        self.degradation_reason = degradation_reason
         # 内部存储使用 name mangling，外部无法直接访问
         self.__signal_conditions = signal_conditions or {}
         self._netlist_driver = netlist_driver
@@ -145,7 +153,7 @@ class DesignGraph:
         Returns:
             {
                 'query': 原始输入,
-                'status': 'found' / 'ambiguous' / 'not_found',
+                'status': 'found' / 'ambiguous' / 'not_found' / 'unknown',
                 'matches': 匹配到的真实节点 id (稳定排序),
                 'error': 失败原因 (成功为 None)
             }
@@ -185,10 +193,18 @@ class DesignGraph:
                 matches = sorted(n for n in nodes if n.split('.')[-1] == leaf)
 
         if not matches:
-            result['error'] = (
-                f'signal "{signal}" not found in graph '
-                f'({len(nodes)} nodes, {self.graph.number_of_edges()} edges)'
-            )
+            if self.degraded:
+                reason = self.degradation_reason or 'graph built from failed parse'
+                result.update(
+                    status='unknown',
+                    error=f'cannot resolve signal "{signal}": {reason}',
+                    degraded=True,
+                )
+            else:
+                result['error'] = (
+                    f'signal "{signal}" not found in graph '
+                    f'({len(nodes)} nodes, {self.graph.number_of_edges()} edges)'
+                )
             return result
 
         if len(matches) > 1:
@@ -202,13 +218,18 @@ class DesignGraph:
         return result
 
     def _resolve_signal_for_query(self, signal: str, strict: bool) -> str:
-        """查询入口共用：strict 时解析成唯一真实节点 id，否则原样返回。"""
+        """查询入口共用：所有模式先解析 alias；strict 时再解析唯一真实节点 id。"""
+        signal = self.resolve_path_alias(signal)
         if not strict:
             return signal
         resolution = self.canonicalize_signal(signal)
         if resolution['status'] == 'not_found':
             raise SignalNotFoundError(
                 resolution['error'], query=signal, status='not_found',
+            )
+        if resolution['status'] == 'unknown':
+            raise SignalAnalysisUnavailableError(
+                resolution['error'], query=signal, status='unknown',
             )
         if resolution['status'] == 'ambiguous':
             raise AmbiguousSignalError(
@@ -244,7 +265,7 @@ class DesignGraph:
                 if fnmatch.fnmatch(n, signal):
                     for src, _, _ in self.graph.in_edges(n, data=True):
                         drivers.add(src)
-            return list(drivers)
+            return sorted(drivers)
         
         if not self.graph.has_node(signal):
             return []
@@ -277,7 +298,7 @@ class DesignGraph:
                 if fnmatch.fnmatch(n, signal):
                     for _, dst, _ in self.graph.out_edges(n, data=True):
                         loads.add(dst)
-            return list(loads)
+            return sorted(loads)
         
         if not self.graph.has_node(signal):
             return []
@@ -352,11 +373,9 @@ class DesignGraph:
                     if dst_conds and dst_conds[0].get('clock_domain'):
                         candidate_clocks.add(dst_conds[0].get('clock_domain'))
             
-            if len(candidate_clocks) == 1:
-                return list(candidate_clocks)[0]
-            elif len(candidate_clocks) > 1:
-                # 多个时钟域，返回第一个
-                return list(candidate_clocks)[0]
+            if candidate_clocks:
+                # C6: 多时钟域时固定取字典序最小者，不依赖 set 迭代顺序
+                return sorted(candidate_clocks)[0]
             return None
 
         loads = []
@@ -433,7 +452,7 @@ class DesignGraph:
         combinational = sum(1 for l in loads if l['timing']['target_kind'] == 'combinational')
         cross_clock_count = sum(1 for l in loads if l['cross_clock'])
         async_paths = sum(1 for l in loads if l['async_path'])
-        clocks = list(set(l['timing']['clock_domain'] for l in loads if l['timing']['clock_domain']))
+        clocks = sorted(set(l['timing']['clock_domain'] for l in loads if l['timing']['clock_domain']))
 
         return {
             'signal': signal,
@@ -452,88 +471,99 @@ class DesignGraph:
     # Fan-in / Fan-out 锥
     # ============================================
 
-    def get_fanin_cone(self, signal: str, depth: int = 5,
-                       timing: Optional[str] = None,
-                       strict: bool = False) -> Set[str]:
-        """
-        获取 fan-in 锥(该信号的所有祖先)
+    DEFAULT_CONE_BUDGET = 10000
 
-        Args:
-            signal: 起始信号
-            depth: 最大深度
-            timing: 过滤时序类型 ('combinational', 'sequential')
-            strict: True 时未知/歧义信号显式报错；默认 False 保持旧行为
-
-        Returns:
-            fan-in 锥中的所有节点集合
-        """
+    def _cone_explain(self, signal: str, depth: int,
+                      timing: Optional[str], strict: bool,
+                      direction: str, budget: Optional[int]) -> Dict[str, Any]:
+        """C2：有界图枚举的统一实现，返回节点集 + 截断/覆盖元数据。"""
         signal = self._resolve_signal_for_query(signal, strict)
+        result: Dict[str, Any] = {
+            'nodes': set(), 'truncated': False,
+            'truncation_reason': None, 'coverage': {'truncated': False},
+        }
         if not self.graph.has_node(signal):
-            return set()
+            return result
 
-        cone = set()
+        cone: Set[str] = set()
         queue = [(signal, 0)]
         visited = {signal}
+        work_budget = budget or self.DEFAULT_CONE_BUDGET
+        expansions = 0
+        depth_limited = False
+        budget_limited = False
 
         while queue:
+            if expansions >= work_budget:
+                budget_limited = True
+                break
             node, d = queue.pop(0)
-            if d >= depth:
-                continue
+            expansions += 1
 
-            for src, _, data in self.graph.in_edges(node, data=True):
-                if src in visited:
+            edges = (self.graph.in_edges(node, data=True) if direction == 'in'
+                     else self.graph.out_edges(node, data=True))
+            neighbors = []
+            for src, dst, data in edges:
+                neighbor = src if direction == 'in' else dst
+                if neighbor in visited:
                     continue
-
-                # 时序过滤
                 if timing and data.get('timing') != timing:
                     continue
+                neighbors.append(neighbor)
 
-                cone.add(src)
-                visited.add(src)
-                queue.append((src, d + 1))
+            if d >= depth:
+                if neighbors:
+                    depth_limited = True
+                continue
 
-        return cone
+            for neighbor in neighbors:
+                cone.add(neighbor)
+                visited.add(neighbor)
+                queue.append((neighbor, d + 1))
+
+        result['nodes'] = cone
+        result['coverage'] = {'truncated': False, 'checked': expansions}
+        if budget_limited:
+            result.update(truncation_metadata(
+                f'work budget {work_budget} exceeded', expansions, work_budget,
+            ))
+        elif depth_limited:
+            result.update(truncation_metadata(
+                f'depth limit {depth} reached', expansions, None,
+            ))
+        return result
+
+    def get_fanin_cone_explain(self, signal: str, depth: int = 5,
+                               timing: Optional[str] = None,
+                               strict: bool = False,
+                               budget: Optional[int] = None) -> Dict[str, Any]:
+        """C2：fan-in 锥 + 截断元数据；普通调用方继续用 get_fanin_cone。"""
+        return self._cone_explain(signal, depth, timing, strict, 'in', budget)
+
+    def get_fanout_cone_explain(self, signal: str, depth: int = 5,
+                                timing: Optional[str] = None,
+                                strict: bool = False,
+                                budget: Optional[int] = None) -> Dict[str, Any]:
+        """C2：fan-out 锥 + 截断元数据。"""
+        return self._cone_explain(signal, depth, timing, strict, 'out', budget)
+
+    def get_fanin_cone(self, signal: str, depth: int = 5,
+                       timing: Optional[str] = None,
+                       strict: bool = False,
+                       budget: Optional[int] = None) -> Set[str]:
+        """获取 fan-in 锥；返回集合（兼容旧 API）。截断信息见 *_explain。"""
+        return self.get_fanin_cone_explain(
+            signal, depth, timing, strict, budget,
+        )['nodes']
 
     def get_fanout_cone(self, signal: str, depth: int = 5,
                         timing: Optional[str] = None,
-                        strict: bool = False) -> Set[str]:
-        """
-        获取 fan-out 锥(该信号驱动的所有节点)
-
-        Args:
-            signal: 起始信号
-            depth: 最大深度
-            timing: 过滤时序类型
-            strict: True 时未知/歧义信号显式报错；默认 False 保持旧行为
-
-        Returns:
-            fan-out 锥中的所有节点集合
-        """
-        signal = self._resolve_signal_for_query(signal, strict)
-        if not self.graph.has_node(signal):
-            return set()
-
-        cone = set()
-        queue = [(signal, 0)]
-        visited = {signal}
-
-        while queue:
-            node, d = queue.pop(0)
-            if d >= depth:
-                continue
-
-            for _, dst, data in self.graph.out_edges(node, data=True):
-                if dst in visited:
-                    continue
-
-                if timing and data.get('timing') != timing:
-                    continue
-
-                cone.add(dst)
-                visited.add(dst)
-                queue.append((dst, d + 1))
-
-        return cone
+                        strict: bool = False,
+                        budget: Optional[int] = None) -> Set[str]:
+        """获取 fan-out 锥；返回集合（兼容旧 API）。截断信息见 *_explain。"""
+        return self.get_fanout_cone_explain(
+            signal, depth, timing, strict, budget,
+        )['nodes']
 
     # ============================================
     # 寄存器查询
@@ -651,12 +681,23 @@ class DesignGraph:
 
         return results
 
-    def _find_condition_key(self, signal: str) -> Optional[str]:
-        """查找 signal 在 _signal_conditions 中的键（精确优先，前缀/短名称回退）
-        
-        注意：建议使用 resolve_signal_path() 获取完整路径列表，
-        此方法仅在确定只有一个匹配时使用。
+    def _find_condition_key(self, signal: str,
+                            strict: bool = False) -> Optional[str]:
+        """查找 signal 在 _signal_conditions 中的键（精确优先，前缀/短名称回退）。
+
+        strict=True 时多匹配抛 AmbiguousSignalError；默认保持旧行为（取最短），
+        兼容既有调用方。建议使用 resolve_signal_path() 获取完整路径列表。
         """
+        signal = self.resolve_path_alias(signal)
+
+        def _ambiguous(matches):
+            if strict:
+                raise AmbiguousSignalError(
+                    f'signal "{signal}" is ambiguous in conditions',
+                    query=signal, candidates=sorted(matches), status='ambiguous',
+                )
+            return min(matches, key=len)
+
         if signal in self.__signal_conditions:
             return signal
 
@@ -665,7 +706,7 @@ class DesignGraph:
         if len(prefix_matches) == 1:
             return prefix_matches[0]
         elif len(prefix_matches) > 1:
-            return min(prefix_matches, key=len)
+            return _ambiguous(prefix_matches)
 
         # 短名称匹配: signal = 'result', 匹配 'test_signal_attributes.result'
         short_name = signal.split('.')[-1]
@@ -674,7 +715,7 @@ class DesignGraph:
             if len(short_matches) == 1:
                 return short_matches[0]
             elif len(short_matches) > 1:
-                return min(short_matches, key=len)
+                return _ambiguous(short_matches)
 
         return None
 
@@ -717,14 +758,16 @@ class DesignGraph:
         
         return matches
 
-    def _get_conditions(self, signal: str) -> List[Dict[str, Any]]:
+    def _get_conditions(self, signal: str,
+                        strict: bool = False) -> List[Dict[str, Any]]:
         """获取信号的条件列表，使用路径解析辅助方法"""
-        key = self._find_condition_key(signal)
+        key = self._find_condition_key(signal, strict=strict)
         if key:
             return self.__signal_conditions.get(key, [])
         return []
 
-    def get_all_conditions(self, signal: str) -> List[Dict[str, Any]]:
+    def get_all_conditions(self, signal: str,
+                           strict: bool = False) -> List[Dict[str, Any]]:
         """
         获取信号的所有条件(不带边)
 
@@ -734,7 +777,7 @@ class DesignGraph:
         Returns:
             [{condition, kind, location, edges}, ...]
         """
-        condition_key = self._find_condition_key(signal)
+        condition_key = self._find_condition_key(signal, strict=strict)
         if not condition_key:
             return []
 

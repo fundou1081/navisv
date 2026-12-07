@@ -40,7 +40,7 @@ def main():
         info = dg.get_signal_info(signal, source='both')
         
         print(f"\n[3] 信号属性:")
-        print(f"    类型: {info.get('target_kind', set())}")
+        print(f"    类型: {sorted(info.get('target_kind', set()))}")
         print(f"    时钟域: {info.get('clock_domain', set())}")
         print(f"    Reset类型: {info.get('reset_kind', set())}")
         

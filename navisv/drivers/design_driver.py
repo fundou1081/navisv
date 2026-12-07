@@ -6,6 +6,7 @@ DesignDriver - 完整的 DesignGraph 构建器
 """
 
 import os
+import sys
 import tempfile
 from typing import List, Optional, Dict, Any
 
@@ -91,6 +92,9 @@ class DesignDriver:
         self._netlist_parser: Optional[NetlistParser] = None
         self._graph_builder: Optional[GraphBuilder] = None
         self._design_graph: Optional[DesignGraph] = None
+        # C2: 图是否来自降级解析（默认否）
+        self.graph_degraded: bool = False
+        self.graph_degradation_reason: Optional[str] = None
         
         # ConstraintGraph 缓存
         self._constraint_parser: Optional[ConstraintParser] = None
@@ -179,7 +183,7 @@ class DesignDriver:
 
         cache_json_dir = entry.ast_json.replace('/ast.json', '') if entry.ast_json else ''
         if not cache_json_dir or not os.path.exists(cache_json_dir):
-            print(f'[cache] 缓存目录不存在，重新解析')
+            print(f'[cache] 缓存目录不存在，重新解析', file=sys.stderr)
             CacheManager._delete_entry(entry.cache_key)
             return False
 
@@ -198,13 +202,13 @@ class DesignDriver:
                         self._netlist_driver = pickle.load(f)
                 self._parse_jsons()
                 self._build_graph()
-                print(f'[cache HIT] 直接加载 DesignGraph (跳过 slang+解析+图构建, key={entry.cache_key[:8]}...)')
+                print(f'[cache HIT] 直接加载 DesignGraph (跳过 slang+解析+图构建, key={entry.cache_key[:8]}...)', file=sys.stderr)
                 return True
             except Exception as e:
-                print(f'[cache] pickle 恢复失败: {e}, 尝试 JSON 恢复')
+                print(f'[cache] pickle 恢复失败: {e}, 尝试 JSON 恢复', file=sys.stderr)
 
         # 回退到 JSON 恢复（跳过 slang/netlist，仅解析+图构建）
-        print(f'[cache HIT] 跳过 slang/slang-netlist (key={entry.cache_key[:8]}...)')
+        print(f'[cache HIT] 跳过 slang/slang-netlist (key={entry.cache_key[:8]}...)', file=sys.stderr)
         self._parse_jsons()
         self._build_graph()
         return True
@@ -231,7 +235,7 @@ class DesignDriver:
                     pickle.dump(self._netlist_driver, f)
                 pickle_ok = True
             except Exception as e:
-                print(f'[cache] pickle 保存失败: {e}')
+                print(f'[cache] pickle 保存失败: {e}', file=sys.stderr)
                 pickle_ok = False
 
             self._cache_key = CacheManager.put(
@@ -247,9 +251,9 @@ class DesignDriver:
             )
 
             saved = 'pickle+JSON' if pickle_ok else 'JSON only'
-            print(f'[cache SAVE] 已保存 ({saved}, key={self._cache_key[:8]}..., 耗时={build_time:.1f}s)')
+            print(f'[cache SAVE] 已保存 ({saved}, key={self._cache_key[:8]}..., 耗时={build_time:.1f}s)', file=sys.stderr)
         except Exception as e:
-            print(f'[cache] 保存失败: {e}')
+            print(f'[cache] 保存失败: {e}', file=sys.stderr)
 
     @property
     def cache_hit(self) -> bool:
@@ -335,9 +339,21 @@ class DesignDriver:
     def _build_graph(self):
         """构建 Graph"""
         if not self._ast_parser or not self._netlist_parser:
-            # 即使解析失败也创建空图
+            # C2: 仍保留空的 DesignGraph 供 AST-only 分析使用，但显式标记降级；
+            # 信号查询结果必须是 unknown，而不是静默的空集/not_found。
             import networkx as nx
-            self._design_graph = DesignGraph(nx.MultiDiGraph())
+            reason = (
+                'AST 或 netlist 解析失败，无法构建可信信号图'
+                if not self._ast_parser or not self._netlist_parser
+                else ''
+            )
+            self.graph_degraded = True
+            self.graph_degradation_reason = reason
+            self._design_graph = DesignGraph(
+                nx.MultiDiGraph(),
+                degraded=True,
+                degradation_reason=reason,
+            )
             # 即使图构建失败，AST 仍可用于 ConstraintGraph / SVAParser / CallGraph / UVM
             self._build_constraint_graph()
             self._build_covergroup_analyzer()

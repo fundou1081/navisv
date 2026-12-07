@@ -9,6 +9,7 @@ from navisv.graph.call_graph import CallGraph
 from navisv.graph.uvm_tb import UVMTestbench
 from navisv.graph.signal_errors import (
     SignalResolutionError, SignalNotFoundError, AmbiguousSignalError,
+    SignalAnalysisUnavailableError,
 )
 
-__all__ = ['GraphBuilder', 'NodeAttr', 'EdgeAttr', 'DesignGraph', 'ConstraintGraph', 'CovergroupAnalyzer', 'SVAGenerator', 'CallGraph', 'UVMTestbench', 'SignalResolutionError', 'SignalNotFoundError', 'AmbiguousSignalError']
+__all__ = ['GraphBuilder', 'NodeAttr', 'EdgeAttr', 'DesignGraph', 'ConstraintGraph', 'CovergroupAnalyzer', 'SVAGenerator', 'CallGraph', 'UVMTestbench', 'SignalResolutionError', 'SignalNotFoundError', 'AmbiguousSignalError', 'SignalAnalysisUnavailableError']

@@ -2,7 +2,11 @@
 navisv 磁盘缓存管理器
 
 基于 SQLite 的编译结果缓存，避免重复解析相同的 RTL 文件。
-缓存 Key: 源文件内容的 MD5 hash (files + include_dirs + defines + params)
+缓存 Key: 源文件**字节内容**的 MD5 hash
+    (files + include_dirs 下的头文件内容 + defines + params + single_unit)
+
+C6: 不再用 mtime/size 作为内容证据——`touch` 会误判 MISS，内容变化而
+mtime/size 不变会误判 HIT。缓存命中只由影响编译结果的字节决定。
 
 使用方式:
     # 构建时自动使用缓存 (默认开启)
@@ -44,7 +48,7 @@ class CacheEntry:
     files: str               # 源文件列表 (JSON)
     include_dirs: str        # include 目录 (JSON)
     defines: str             # 宏定义 (JSON)
-    mtime: float             # 最后修改时间
+    mtime: float             # 仅元数据：写入时记录，不参与命中判定（C6）
     ast_json: str           # AST JSON 文件路径
     netlist_json: str        # Netlist JSON 文件路径
     graph_data: bytes        # 序列化后的图数据 (pickle)
@@ -62,7 +66,7 @@ class CacheManager:
             files TEXT                -- JSON list of source files
             include_dirs TEXT         -- JSON list of include dirs
             defines TEXT              -- JSON dict of defines
-            mtime REAL                -- max mtime of source files
+            mtime REAL                -- 仅元数据；命中判定只用 source_key 内容 hash
             ast_json TEXT             -- path to AST JSON (in cache dir)
             netlist_json TEXT         -- path to Netlist JSON (in cache dir)
             graph_data BLOB          -- pickled DesignGraph data
@@ -107,16 +111,43 @@ class CacheManager:
 
     # ── Key 生成 ───────────────────────────────────────────────────────────
 
+    @staticmethod
+    def _hash_path_content(h, path: str) -> None:
+        """把路径标识 + 文件字节喂进 hash；不读 mtime/size。"""
+        h.update(b'path:')
+        h.update(path.encode('utf-8', errors='replace'))
+        if not os.path.isfile(path):
+            h.update(b':missing')
+            return
+        h.update(b':content:')
+        with open(path, 'rb') as fh:
+            for chunk in iter(lambda: fh.read(65536), b''):
+                h.update(chunk)
+        h.update(b':end')
+
     @classmethod
     def _compute_source_key(cls, files: List[str]) -> str:
-        """只基于源文件内容的 hash (快速)"""
+        """源文件内容 hash（不做 mtime/size 快速检查，C6）。"""
         h = hashlib.md5()
         for f in sorted(files):
-            if os.path.isfile(f):
-                # 用 mtime + size 做快速检查, 文件小的话用 content hash
-                st = os.stat(f)
-                h.update(f"{f}:{st.st_mtime}:{st.st_size}".encode())
+            cls._hash_path_content(h, f)
         return h.hexdigest()
+
+    @classmethod
+    def _hash_include_dirs(cls, h, include_dirs: List[str]) -> None:
+        """include 目录下所有 SV/头文件的内容也是编译输入，必须进 key。"""
+        for d in sorted(include_dirs or []):
+            h.update(b'include:')
+            h.update(d.encode('utf-8', errors='replace'))
+            if not os.path.isdir(d):
+                h.update(b':missing')
+                continue
+            headers = sorted(
+                str(p) for p in Path(d).rglob('*')
+                if p.is_file() and p.suffix.lower() in ('.sv', '.svh', '.v', '.vh')
+            )
+            for header in headers:
+                cls._hash_path_content(h, header)
 
     @classmethod
     def _compute_cache_key(
@@ -127,23 +158,16 @@ class CacheManager:
         params: Dict[str, str],
         single_unit: bool = False,
     ) -> str:
-        """基于所有影响编译内容的 hash"""
+        """基于所有影响编译结果的**字节内容**的 hash（C6/P11）。"""
         h = hashlib.md5()
-        # 源文件内容
+        h.update(b'navisv-cache-v2:')
         for f in sorted(files):
-            if os.path.isfile(f):
-                h.update(f.encode())
-                st = os.stat(f)
-                h.update(f"{st.st_mtime}:{st.st_size}".encode())
-        # include 目录
-        for d in sorted(include_dirs or []):
-            h.update(d.encode())
-        # defines
+            cls._hash_path_content(h, f)
+        cls._hash_include_dirs(h, list(include_dirs or []))
         for k, v in sorted((defines or {}).items()):
-            h.update(f"{k}={v}".encode())
-        # params
+            h.update(f"define:{k}={v}".encode())
         for k, v in sorted((params or {}).items()):
-            h.update(f"{k}={v}".encode())
+            h.update(f"param:{k}={v}".encode())
         # 编译单元模式会改变预处理语义，必须进入 key
         h.update(f"single_unit={bool(single_unit)}".encode())
         return h.hexdigest()
@@ -158,8 +182,8 @@ class CacheManager:
         查找缓存条目
 
         Returns:
-            CacheEntry 如果缓存命中且源文件未修改
-            None 如果缓存未命中或源文件已修改
+            CacheEntry 如果缓存命中且源文件内容一致
+            None 如果缓存未命中或源文件内容变化
         """
         cache_key = cls._compute_cache_key(files, include_dirs, defines, params, single_unit)
         source_key = cls._compute_source_key(files)
@@ -174,10 +198,10 @@ class CacheManager:
             if not row:
                 return None
 
-            # 检查源文件是否修改
+            # C6: 用内容 hash 复核，不用 mtime/size
             current_source_key = cls._compute_source_key(files)
             if current_source_key != row[1]:  # source_key column
-                # 源文件已修改, 删除旧条目
+                # 源文件内容变化, 删除旧条目
                 cls._delete_entry(cache_key)
                 return None
 
@@ -211,7 +235,7 @@ class CacheManager:
         cache_key = cls._compute_cache_key(files, include_dirs, defines, params, single_unit)
         source_key = cls._compute_source_key(files)
 
-        # 找最大 mtime
+        # C6/F6: 仅记录元数据供人工排查，不参与命中判定
         mtime = 0.0
         for f in files:
             if os.path.isfile(f):
@@ -226,8 +250,8 @@ class CacheManager:
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ''', (
                 cache_key, source_key,
-                json.dumps(files), json.dumps(include_dirs or []),
-                json.dumps(defines or {}),
+                json.dumps(sorted(files)), json.dumps(sorted(include_dirs or [])),
+                json.dumps(defines or {}, sort_keys=True),
                 mtime, ast_json, netlist_json, graph_data, created_at
             ))
             conn.commit()

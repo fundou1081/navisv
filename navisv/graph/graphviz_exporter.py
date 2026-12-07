@@ -777,3 +777,49 @@ def export_verify_mermaid(
             lines.append('')
 
     return '\n'.join(lines)
+
+# ── C5: 视图口径元数据 ──────────────────────────────────────────────────────
+
+def dot_export_metadata(dg, module_prefix: str = '', max_nodes: int = 0,
+                        max_edges: int = 0) -> Dict[str, Any]:
+    """返回与 export_dg_dot 相同的裁剪口径，供 JSON envelope.scope 使用。
+
+    这里刻意**不**修改导出函数签名：图形内容保持 byte-identical，
+    只把「看到了多少 / 丢了多少」变成机器可读事实（C5/P12）。
+    """
+    G = dg.graph
+    all_nodes = list(G.nodes)
+    nodes = ([n for n in all_nodes if n.startswith(module_prefix)]
+             if module_prefix else all_nodes)
+    total_nodes = len(nodes)
+    node_truncated = max_nodes > 0 and total_nodes > max_nodes
+    if node_truncated:
+        nd = {n: G.in_degree(n) + G.out_degree(n) for n in nodes}
+        nodes = sorted(nodes, key=lambda n: -nd[n])[:max_nodes]
+    node_set = set(nodes)
+
+    all_edges = [(u, v, d) for u, v, d in G.edges(data=True)
+                 if u in node_set and v in node_set]
+    total_edges = len(all_edges)
+    edge_truncated = max_edges > 0 and total_edges > max_edges
+
+    reasons = []
+    if node_truncated:
+        reasons.append(f'node limit {max_nodes}')
+    if edge_truncated:
+        reasons.append(f'edge limit {max_edges}')
+
+    return {
+        'view': 'risk-subgraph',
+        'mode': 'bounded-view',
+        'truncated': bool(reasons),
+        'truncation_reason': '; '.join(reasons) if reasons else None,
+        'coverage': {
+            'checked_nodes': len(nodes),
+            'total_nodes': total_nodes,
+            'checked_edges': min(total_edges, max_edges) if max_edges > 0 else total_edges,
+            'total_edges': total_edges,
+        },
+        'limits': {'max_nodes': max_nodes, 'max_edges': max_edges},
+        'module_prefix': module_prefix,
+    }

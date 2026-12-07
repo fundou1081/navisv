@@ -33,6 +33,11 @@ class SVAAlignmentReport:
     coverage_gaps: List[SVACoverage] = field(default_factory=list)
     sva_properties: List[Dict] = field(default_factory=list)
     suggestions: List[Dict] = field(default_factory=list)
+    # C2: 抽样与降级显式化
+    truncated: bool = True
+    truncation_reason: str = 'sampled: first 10 inputs + first 10 registers'
+    degraded: bool = False
+    degradation_reasons: List[str] = field(default_factory=list)
 
 
 class SVAAligner:
@@ -47,6 +52,14 @@ class SVAAligner:
         self.dg = dg
         self.sva_parser = sva_parser
 
+    def sampling_metadata(self) -> Dict:
+        """C2：向 CLI/JSON 暴露抽样口径，禁止把抽样说成全量证明。"""
+        return {
+            'truncated': True,
+            'truncation_reason': 'sampled: first 10 inputs + first 10 registers',
+            'coverage': {'mode': 'sampled', 'input_limit': 10, 'register_limit': 10},
+        }
+
     def check_alignment(self, signals: List[str] = None) -> SVAAlignmentReport:
         """检查 SVA 与时序关系的对齐情况
 
@@ -57,6 +70,11 @@ class SVAAligner:
             SVAAlignmentReport
         """
         report = SVAAlignmentReport()
+        if not self.sva_parser:
+            report.degraded = True
+            report.degradation_reasons.append(
+                'SVA parser unavailable; coverage result is unknown, not "uncovered"',
+            )
 
         # 1. 获取所有 SVA 属性
         sva_props = self._get_sva_properties()
@@ -199,7 +217,7 @@ class SVAAligner:
         # 寄存器
         signals.extend(self.dg.get_registers()[:10])
 
-        return list(set(signals))
+        return sorted(set(signals))
 
     def _extract_temporal_relations(self, signals: List[str]) -> List[Dict]:
         """提取信号之间的时序关系"""

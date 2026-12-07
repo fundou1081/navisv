@@ -12,6 +12,10 @@ from typing import Dict, List, Any, Optional, Set, Tuple
 from dataclasses import dataclass, field
 import networkx as nx
 
+from navisv.contracts import (
+    CLOCK_EDGE_KINDS, RESET_EDGE_KINDS, TIMING_EDGE_KINDS,
+)
+
 
 @dataclass
 class NodeRiskMetrics:
@@ -63,6 +67,9 @@ class RiskReport:
     nodes: List[NodeRiskMetrics] = field(default_factory=list)
     critical_paths: List[Dict] = field(default_factory=list)
     graph_metrics: Dict[str, Any] = field(default_factory=dict)
+    # C2: 分析降级显式化（例如 centrality 计算失败）
+    degraded: bool = False
+    degradation_reasons: List[str] = field(default_factory=list)
 
 
 class RiskAnalyzer:
@@ -81,6 +88,11 @@ class RiskAnalyzer:
     def analyze(self) -> RiskReport:
         """执行风险分析"""
         report = RiskReport(module=self.module_prefix or 'all')
+        if getattr(self.dg, 'degraded', False):
+            report.degraded = True
+            report.degradation_reasons.append(
+                self.dg.degradation_reason or 'source graph is degraded',
+            )
 
         # 筛选模块内的节点
         nodes = list(self.G.nodes)
@@ -104,22 +116,34 @@ class RiskAnalyzer:
             'graph_edges': report.graph_edges,
         })
 
-        # 2. 预计算 betweenness centrality (较慢,只算一次)
+        # 2. 预计算 centrality；失败必须显式记录，不能静默置空
         subgraph = self.G.subgraph(nodes) if self.module_prefix else self.G
+        degradation_reasons: List[str] = []
+
         try:
             bc = nx.betweenness_centrality(subgraph)
-        except Exception:
+        except Exception as e:
             bc = {}
+            degradation_reasons.append(f'betweenness_centrality failed: {e}')
 
         try:
             cc = nx.closeness_centrality(subgraph)
-        except Exception:
+        except Exception as e:
             cc = {}
+            degradation_reasons.append(f'closeness_centrality failed: {e}')
 
         try:
             pr = nx.pagerank(subgraph, max_iter=100)
-        except Exception:
+        except Exception as e:
             pr = {}
+            degradation_reasons.append(f'pagerank failed: {e}')
+
+        report.degradation_reasons.extend(degradation_reasons)
+        report.degraded = bool(report.degradation_reasons)
+        report.graph_metrics.update({
+            'degraded': report.degraded,
+            'degradation_reasons': list(report.degradation_reasons),
+        })
 
         # 3. 计算每个节点的风险指标
         for node in nodes:
@@ -156,10 +180,10 @@ class RiskAnalyzer:
         real_clocks = set()
         for src, _, data in self.G.in_edges(node, data=True):
             ek = data.get('edge_kind', '')
-            if ek == 'PosEdge':  # 只看 PosEdge (复位通常是 NegEdge)
+            if ek in CLOCK_EDGE_KINDS:  # 只看 PosEdge (复位通常是 NegEdge)
                 clock_domain = src
                 real_clocks.add(src)
-            elif ek == 'NegEdge':
+            elif ek in RESET_EDGE_KINDS:
                 src_name = src.split('.')[-1].lower()
                 if 'rst' not in src_name and 'reset' not in src_name:
                     real_clocks.add(src)
@@ -168,7 +192,7 @@ class RiskAnalyzer:
         in_deg = 0
         for src, _, data in self.G.in_edges(node, data=True):
             ek = data.get('edge_kind', '')
-            if ek not in ('PosEdge', 'NegEdge'):
+            if ek not in TIMING_EDGE_KINDS:
                 in_deg += 1
         out_deg = self.G.out_degree(node)
         fanin = len(nx.ancestors(self._data_graph, node)) if node in self._data_graph else 0
@@ -188,9 +212,9 @@ class RiskAnalyzer:
         clock_domains = set()
         for src, _, data in self.G.in_edges(node, data=True):
             ek = data.get('edge_kind', '')
-            if ek == 'PosEdge':
+            if ek in CLOCK_EDGE_KINDS:
                 clock_domains.add(src)
-            elif ek == 'NegEdge':
+            elif ek in RESET_EDGE_KINDS:
                 src_name = src.split('.')[-1].lower()
                 if 'rst' not in src_name and 'reset' not in src_name:
                     clock_domains.add(src)
@@ -326,9 +350,9 @@ class RiskAnalyzer:
         clock_domains = set()
         for src, _, data in self.G.in_edges(node, data=True):
             ek = data.get('edge_kind', '')
-            if ek == 'PosEdge':
+            if ek in CLOCK_EDGE_KINDS:
                 clock_domains.add(src)
-            elif ek == 'NegEdge':
+            elif ek in RESET_EDGE_KINDS:
                 src_name = src.split('.')[-1].lower()
                 if 'rst' not in src_name and 'reset' not in src_name:
                     clock_domains.add(src)
@@ -399,7 +423,7 @@ class RiskAnalyzer:
             G = nx.DiGraph()
             for src, dst, data in self.G.edges(data=True):
                 ek = data.get('edge_kind', '')
-                if ek not in ('PosEdge', 'NegEdge'):
+                if ek not in TIMING_EDGE_KINDS:
                     G.add_edge(src, dst)
             self._data_graph_cache = G
         return self._data_graph_cache
@@ -427,7 +451,7 @@ class RiskAnalyzer:
 
                 for _, dst, data in self.G.out_edges(node, data=True):
                     ek = data.get('edge_kind', '')
-                    if ek in ('PosEdge', 'NegEdge'):
+                    if ek in TIMING_EDGE_KINDS:
                         continue
                     if dst in visited:
                         continue
@@ -443,7 +467,7 @@ class RiskAnalyzer:
         for reg in registers:
             for src, _, data in self.G.in_edges(reg, data=True):
                 ek = data.get('edge_kind', '')
-                if ek in ('PosEdge', 'NegEdge'):
+                if ek in TIMING_EDGE_KINDS:
                     continue
                 if src in inputs:
                     if not reg_graph.has_edge(src, reg):
@@ -571,6 +595,8 @@ def export_risk_json(report: RiskReport) -> Dict:
     """导出 JSON 格式"""
     return {
         'module': report.module,
+        'degraded': report.degraded,
+        'degradation_reasons': report.degradation_reasons,
         'graph_metrics': report.graph_metrics,
         'summary': {
             'total_nodes': report.total_nodes,
@@ -613,7 +639,7 @@ def export_risk_json(report: RiskReport) -> Dict:
     }
 
 
-def export_risk_dot(report: RiskReport, rankdir: str = 'LR',
+def export_risk_dot_from_report(report: RiskReport, rankdir: str = 'LR',
                     cdc_edge_pairs=None, cdc_node_set=None) -> str:
     """生成风险 DOT 图
 
@@ -661,7 +687,7 @@ def export_risk_dot(report: RiskReport, rankdir: str = 'LR',
     return '\n'.join(lines)
 
 
-def export_risk_mermaid(report: RiskReport, rankdir: str = 'LR',
+def export_risk_mermaid_from_report(report: RiskReport, rankdir: str = 'LR',
                     cdc_edge_pairs=None, cdc_node_set=None) -> str:
     """生成风险 Mermaid 图
     

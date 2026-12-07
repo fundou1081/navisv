@@ -69,8 +69,8 @@ class TemporalAnalyzer:
             is_register=(kind == 'State' and timing == 'sequential'),
             is_input=(kind == 'Port' and attr.get('direction') == 'In'),
             is_output=(kind == 'Port' and attr.get('direction') == 'Out'),
-            drivers=list(set(self.dg.get_drivers(signal))),
-            loads=list(set(self.dg.get_loads(signal))),
+            drivers=sorted(set(self.dg.get_drivers(signal))),
+            loads=sorted(set(self.dg.get_loads(signal))),
         )
 
     def get_temporal_relation(self, sig_a: str, sig_b: str) -> TemporalRelation:
@@ -180,7 +180,7 @@ class TemporalAnalyzer:
                 'enable': '...',
             }
         """
-        drivers = list(set(self.dg.get_drivers(signal)))
+        drivers = sorted(set(self.dg.get_drivers(signal)))
         sequential = []
         combinational = []
 

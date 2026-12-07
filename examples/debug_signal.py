@@ -61,7 +61,7 @@ def debug_signal(dg, signal):
     print(f"{'='*70}")
     
     # 直接驱动
-    drivers = list(set(dg.get_drivers(signal)))
+    drivers = sorted(set(dg.get_drivers(signal)))
     print(f"\n  直接驱动 ({len(drivers)}):")
     for d in sorted(drivers):
         kind = dg.node_attr(d).get('kind', '?')
@@ -117,7 +117,7 @@ def debug_signal(dg, signal):
     print(f"{'='*70}")
     
     # 直接负载
-    loads = list(set(dg.get_loads(signal)))
+    loads = sorted(set(dg.get_loads(signal)))
     print(f"\n  直接负载 ({len(loads)}):")
     for l in sorted(loads):
         kind = dg.node_attr(l).get('kind', '?')

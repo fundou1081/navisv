@@ -1,0 +1,49 @@
+{
+  "schema_version": "1.0",
+  "description": "C8 命令分层注册表：每条 CLI 命令必须且只能属于一个层级；未登记命令在运行时与门禁中都被拒绝。",
+  "tier_definitions": {
+    "core": "稳定只读分析/查询：不改变外部状态，输出统一 envelope",
+    "view": "可视化/导出：允许写文件，但受 -o 校验与 --dry-run 约束",
+    "exp": "实验性：默认禁用，必须显式 --allow-experimental 才能调用",
+    "dev": "开发/诊断工具：缓存、依赖检查、ECO 辅助，不承诺语义稳定",
+    "out": "对外副作用（发布/通知等）：当前为空，预留且必须单独审查"
+  },
+  "policy": {
+    "unknown_subcommand": "argparse 在解析阶段先拒绝 (rc=2)；未登记但已注册的命令由运行时兜底",
+    "registry_drift": "命令已注册但缺少层级时 E_INVALID_REQUEST + rc=1（防御性兜底）",
+    "exp_without_flag": "E_UNSUPPORTED_OP + rc=1；当前注册表无 exp 命令，该开关为空操作",
+    "out_tier": "新增前必须有独立审查存档与完成契约记录"
+  },
+  "commands": {
+    "ast": "core",
+    "batch-trace": "core",
+    "capabilities": "core",
+    "ccons": "core",
+    "cdc": "core",
+    "cg-check": "core",
+    "cg-list": "core",
+    "cg-quality": "core",
+    "check": "core",
+    "clock-stats": "core",
+    "constraints": "core",
+    "coverage": "core",
+    "crel": "core",
+    "cvar": "core",
+    "fanin-cone": "core",
+    "fanout": "core",
+    "info": "core",
+    "registers": "core",
+    "sva-align": "core",
+    "temporal": "core",
+    "timing": "core",
+    "trace": "core",
+    "verify-map": "core",
+    "dot": "view",
+    "elk": "view",
+    "mermaid": "view",
+    "risk": "view",
+    "cache": "dev",
+    "eco": "dev",
+    "tools": "dev"
+  }
+}

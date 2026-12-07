@@ -87,7 +87,7 @@ class NetlistDriver:
             cmd.extend(['-I', inc_dir])
 
         # 宏定义
-        for macro, value in self.defines.items():
+        for macro, value in sorted(self.defines.items()):
             if value:
                 cmd.extend(['-D', f'{macro}={value}'])
             else:
@@ -98,7 +98,7 @@ class NetlistDriver:
             cmd.extend(['--top', self.top])
 
         # 参数覆盖
-        for name, value in self.params.items():
+        for name, value in sorted(self.params.items()):
             cmd.extend(['-G', f'{name}={value}'])
 
         # 额外参数

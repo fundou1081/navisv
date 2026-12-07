@@ -28,6 +28,12 @@ class SignalVerifyStatus:
     has_temporal_relation: bool = False
     temporal_relations: int = 0
     verify_level: str = 'none'  # none/partial/full
+    # C5: coverpoint 名推断是 hint，不是证明；口径单独标注
+    coverage_mode: str = 'none'  # none / name-heuristic
+    coverage_hint: List[str] = field(default_factory=list)
+    # C8/F5: 结论字段 has_coverage / verify_level 保留兼容语义，
+    # 但把「结论来自哪里」变成机器可读事实，避免把 hint 误当证据。
+    coverage_conclusion_source: str = 'none'  # none / name-heuristic
 
 
 @dataclass
@@ -159,6 +165,11 @@ class VerifyMapper:
             has_coverage = True
             covergroups = cg_signals[short_name].get('covergroups', [])
             coverpoints = cg_signals[short_name].get('coverpoints', [])
+            coverage_mode = 'name-heuristic'
+            coverage_hint = list(coverpoints)
+        else:
+            coverage_mode = 'none'
+            coverage_hint = []
 
         # 时序关系
         has_temporal = False
@@ -188,6 +199,9 @@ class VerifyMapper:
             has_temporal_relation=has_temporal,
             temporal_relations=temporal_count,
             verify_level=level,
+            coverage_mode=coverage_mode,
+            coverage_hint=coverage_hint,
+            coverage_conclusion_source=coverage_mode,
         )
 
     def _get_sva_properties(self) -> List[Dict]:
@@ -475,6 +489,9 @@ def export_verify_json(report: VerifyReport) -> Dict:
                 'has_coverage': s.has_coverage,
                 'covergroups': s.covergroups,
                 'coverpoints': s.coverpoints,
+                'coverage_mode': s.coverage_mode,
+                'coverage_hint': s.coverage_hint,
+                'coverage_conclusion_source': s.coverage_conclusion_source,
                 'verify_level': s.verify_level,
             }
             for s in report.signals

@@ -29,6 +29,7 @@ class Change:
     new_driver: str        # 新驱动表达式
     location: str          # "module:line"
     module: str            # 所属模块
+    module_guessed: bool = False  # C5: 模块名来自文件名启发式，不是图证据
 
 
 @dataclass
@@ -154,6 +155,7 @@ class DiffParser:
                         new_driver=new_line[:60],
                         location=f"{module}:{i+1}",
                         module=module,
+                        module_guessed=bool(module),
                     ))
         return changes[:20]
 
@@ -171,6 +173,7 @@ class DiffParser:
                 new_driver=expr if change_type == 'new' else '',
                 location=f"{module}:{line_num}",
                 module=module,
+                module_guessed=bool(module),
             ))
         return changes
 

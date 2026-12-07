@@ -31,7 +31,166 @@ import shutil
 
 from navisv import DesignDriver
 from navisv.config import check_tools
-from navisv.graph.signal_errors import SignalNotFoundError, AmbiguousSignalError
+from navisv.contracts import (
+    E_HANDLER_FAILED, E_INVALID_REQUEST, E_TOOL_UNAVAILABLE,
+    E_UNSUPPORTED_OP, ERROR_CODES, SCHEMA_VERSION, STATUSES,
+    STATUS_ERROR, exit_code_for, make_envelope,
+)
+from navisv.graph.signal_errors import (
+    SignalNotFoundError, AmbiguousSignalError, SignalAnalysisUnavailableError,
+)
+from navisv.command_tiers import TIERS, load_tiers, tier_for
+
+
+def cli_envelope(args, result=None, **kwargs):
+    """把命令参数与业务数据包装成统一 envelope (C0)。"""
+    return make_envelope(getattr(args, 'command', 'unknown'), result, **kwargs)
+
+
+def _json_default(value):
+    """C6: 集合/无序容器不允许被 str() 悄悄泄进 JSON（顺序随 hash seed 变）。"""
+    if isinstance(value, (set, frozenset)):
+        raise TypeError(
+            'unordered collection reached JSON output; sort it explicitly: '
+            f'{type(value).__name__}'
+        )
+    return str(value)
+
+
+def format_cli_json(args, result=None, **kwargs):
+    """--json 的唯一序列化出口；所有命令共用（C6 起拒绝无序容器）。"""
+    return json.dumps(
+        cli_envelope(args, result, **kwargs),
+        indent=2,
+        ensure_ascii=False,
+        sort_keys=True,
+        default=_json_default,
+    )
+
+
+CAPABILITIES_BASELINE = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)),
+    'docs', 'command_surface_baseline.json',
+)
+
+# 显式不支持项：请求时必须返回 E_UNSUPPORTED_OP，不能静默返回空。
+UNSUPPORTED_OPS = {
+    'auto-discover': (
+        '自动扫描同目录/include 已在 6f56dd7 删除；请用 --filelist 显式指定'
+    ),
+    'slang-arg-passthrough': (
+        '没有通用 --slang-arg；新增 slang 开关需显式接线'
+    ),
+    'incremental-build': (
+        '只有整图级 hash 缓存；不支持只重建变化模块的细粒度增量'
+    ),
+    'real-corpus-ibex': (
+        'Ibex/OpenTitan 真实语料不在发布物中，无法在任意环境复现'
+    ),
+}
+
+
+def _load_command_registry():
+    """从命令面基线读取已注册命令（单一真相源）。"""
+    with open(CAPABILITIES_BASELINE, encoding='utf-8') as f:
+        return json.load(f)
+
+
+def run_capabilities(args):
+    """机器可读能力清单 (C3/P4)。"""
+    registry = _load_command_registry()
+    commands = list(registry.get('commands', []))
+
+    if args.op:
+        op = args.op
+        if op in UNSUPPORTED_OPS:
+            return report_failure(
+                args, f'op "{op}" is not supported: {UNSUPPORTED_OPS[op]}',
+                E_UNSUPPORTED_OP,
+            )
+        if op not in commands:
+            return report_failure(
+                args, f'unknown op "{op}"', E_INVALID_REQUEST,
+            )
+        data = {'op': op, 'supported': True}
+    else:
+        data = {
+            'schema_version': SCHEMA_VERSION,
+            'commands': commands,
+            'unsupported_ops': [
+                {'op': op, 'reason': reason}
+                for op, reason in sorted(UNSUPPORTED_OPS.items())
+            ],
+            'error_codes': sorted(ERROR_CODES),
+            'statuses': sorted(STATUSES),
+            'command_tiers': load_tiers().get('commands', {}),
+            'tier_definitions': load_tiers().get('tier_definitions', {}),
+            'tiers': sorted(TIERS),
+            'source': 'docs/command_surface_baseline.json',
+        }
+
+    if getattr(args, 'json', False):
+        print(format_cli_json(args, data))
+    else:
+        if args.op:
+            print(f'{args.op}: supported')
+        else:
+            print(f'navisv capabilities (schema {SCHEMA_VERSION})')
+            print(f'  已注册命令: {len(commands)}')
+            print(f'  显式不支持项: {len(UNSUPPORTED_OPS)}')
+            print('  不支持项: ' + ', '.join(sorted(UNSUPPORTED_OPS)))
+    return {'success': True}
+
+
+def _output_path_error(args):
+    """C5：拒绝把输出写到输入源文件；扩展名白名单。返回错误文案或 None。"""
+    output = getattr(args, 'output', None)
+    if not output:
+        return None
+    if os.path.isdir(output):
+        return None
+    resolved = os.path.realpath(output)
+    inputs = list(getattr(args, 'file', None) or [])
+    filelist = getattr(args, 'filelist', None)
+    if filelist:
+        inputs.append(filelist)
+    for src in inputs:
+        if src and os.path.realpath(src) == resolved:
+            return f'输出路径不能覆盖输入源文件: {output}'
+    ext = os.path.splitext(output)[1].lower()
+    allowed = {'.json', '.dot', '.mmd', '.html', '.svg', '.png'}
+    if ext and ext not in allowed:
+        return f'不支持的输出扩展名: {ext} (允许: {", ".join(sorted(allowed))})'
+    return None
+
+
+def _write_text_safe(path, content, args, label='文件'):
+    """C5：统一写文件入口，支持 --dry-run；C8/F3 保持 --json stdout 纯净。"""
+    stream = sys.stderr if getattr(args, 'json', False) else sys.stdout
+    if getattr(args, 'dry_run', False):
+        print(f'[dry-run] 不写入 {path} ({len(content)} chars)', file=stream)
+        return
+    with open(path, 'w') as f:
+        f.write(content)
+    print(f'{label}: {path}', file=stream)
+
+
+def report_failure(args, message, error_code=E_HANDLER_FAILED,
+                   status=STATUS_ERROR):
+    """C1：统一失败报告——stderr 文本 + JSON envelope，返回业务失败值。"""
+    print(f"错误: {message}", file=sys.stderr)
+    if getattr(args, 'json', False):
+        print(format_cli_json(
+            args,
+            errors=[{'error_code': error_code, 'error': message}],
+            status=status,
+        ))
+    return {'success': False}
+
+
+def _early_failure(args, message, error_code):
+    """C8/F9：前置校验也走唯一 rc 映射，不手写 return 1。"""
+    return exit_code_for(cli_envelope(args, report_failure(args, message, error_code)))
 
 
 def add_single_unit_option(p: argparse.ArgumentParser) -> None:
@@ -64,6 +223,10 @@ def resolve_cli_signal(dg, signal: str) -> str:
     if resolution['status'] == 'not_found':
         raise SignalNotFoundError(
             resolution['error'], query=signal, status='not_found',
+        )
+    if resolution['status'] == 'unknown':
+        raise SignalAnalysisUnavailableError(
+            resolution['error'], query=signal, status='unknown',
         )
     if resolution['status'] == 'ambiguous':
         raise AmbiguousSignalError(
@@ -107,15 +270,15 @@ def format_signal_info(info, verbose=False):
     # 基本属性
     if info.get('target_kind'):
         kinds = info.get('target_kind', set())
-        print(f"  类型: {', '.join(kinds) if kinds else 'unknown'}")
+        print(f"  类型: {', '.join(sorted(kinds)) if kinds else 'unknown'}")
 
     clocks = info.get('clock_domain', set())
     if clocks:
-        print(f"  时钟域: {', '.join(clocks)}")
+        print(f"  时钟域: {', '.join(sorted(clocks))}")
 
     resets = info.get('reset_kind', set())
     if resets:
-        print(f"  Reset类型: {', '.join(resets)}")
+        print(f"  Reset类型: {', '.join(sorted(resets))}")
 
     # 驱动源
     drivers = info.get('drivers', [])
@@ -156,9 +319,7 @@ def run_info(args):
     """获取信号完整信息"""
     errors = check_tools()
     if errors:
-        for e in errors:
-            print(f"错误: {e}", file=sys.stderr)
-        return {'success': False, 'error': 'tools missing'}
+        return report_failure(args, '; '.join(errors), E_TOOL_UNAVAILABLE)
 
     output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
     try:
@@ -171,7 +332,7 @@ def run_info(args):
         info = dg.get_signal_info(signal, source=args.source or 'both')
 
         if args.json:
-            print(json.dumps(info, indent=2, default=str))
+            print(format_cli_json(args, info))
         else:
             format_signal_info(info)
 
@@ -185,9 +346,7 @@ def run_registers(args):
     """报告所有寄存器"""
     errors = check_tools()
     if errors:
-        for e in errors:
-            print(f"错误: {e}", file=sys.stderr)
-        return {'success': False}
+        return report_failure(args, '; '.join(errors), E_TOOL_UNAVAILABLE)
 
     output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
     try:
@@ -197,19 +356,19 @@ def run_registers(args):
         dg = dd.design_graph
 
         registers = []
-        for sig, conds in dg.get_all_signal_conditions().items():
+        for sig, conds in sorted(dg.get_all_signal_conditions().items()):
             kinds = set(c.get('target_kind') for c in conds if c.get('target_kind'))
             if 'register_output' in kinds:
-                clocks = set(c.get('clock_domain') for c in conds if c.get('clock_domain'))
-                resets = set(c.get('reset_kind') for c in conds if c.get('reset_kind'))
+                clocks = sorted(c.get('clock_domain') for c in conds if c.get('clock_domain'))
+                resets = sorted(c.get('reset_kind') for c in conds if c.get('reset_kind'))
                 registers.append({
                     'signal': sig,
-                    'clock': list(clocks)[0] if clocks else '-',
-                    'reset': list(resets)[0] if resets else 'none',
+                    'clock': clocks[0] if clocks else '-',
+                    'reset': resets[0] if resets else 'none',
                 })
 
         if args.json:
-            print(json.dumps(registers, indent=2, default=str))
+            print(format_cli_json(args, registers))
         else:
             print(f"\n寄存器列表 ({len(registers)} 个):\n")
             print(f"  {'信号':<35} {'时钟':<10} {'Reset':<8}")
@@ -234,9 +393,7 @@ def run_ast(args):
     """生成 AST JSON"""
     errors = check_tools()
     if errors:
-        for e in errors:
-            print(f"错误: {e}", file=sys.stderr)
-        return {'success': False}
+        return report_failure(args, '; '.join(errors), E_TOOL_UNAVAILABLE)
 
     output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
     try:
@@ -247,8 +404,9 @@ def run_ast(args):
         ast_json = os.path.join(output_dir, 'ast.json')
 
         if args.json:
-            with open(ast_json) as f:
-                print(f.read())
+            # 独立审查 F2：AST 原文必须收进 envelope.result，不能裸 print JSON。
+            with open(ast_json, encoding='utf-8') as f:
+                print(format_cli_json(args, json.load(f)))
         else:
             size = os.path.getsize(ast_json)
             print(f"AST 已生成: {ast_json}")
@@ -287,7 +445,7 @@ def run_check(args):
         )
 
     if args.json:
-        print(json.dumps(result, indent=2, default=str))
+        print(format_cli_json(args, result))
     else:
         if result['success']:
             print("\n✅ 编译检查通过 (error=0, warning={warning})".format(warning=result['warning_count']))
@@ -313,48 +471,65 @@ def run_check(args):
 
 
 def run_tools(args):
-    """检查依赖工具"""
+    """检查依赖工具（C8/F3：--json 也走 envelope）。"""
     from navisv.config import SLANG_BIN, NETLIST_BIN
+
+    errors = check_tools() or []
+    result = {
+        'slang_bin': SLANG_BIN,
+        'netlist_bin': NETLIST_BIN,
+        'available': not errors,
+        'errors': errors,
+    }
+    if args.json:
+        print(format_cli_json(args, result))
+        if errors:
+            return {'success': False, 'errors': errors}
+        return {'success': True}
 
     print(f"\n工具路径:")
     print(f"  SLANG_BIN: {SLANG_BIN}")
     print(f"  NETLIST_BIN: {NETLIST_BIN}")
-
-    errors = check_tools()
     if errors:
         print(f"\n状态: ❌")
         for e in errors:
             print(f"  - {e}")
         return {'success': False, 'errors': errors}
-    else:
-        print(f"\n状态: ✅ 所有工具可用")
-        return {'success': True}
+    print(f"\n状态: ✅ 所有工具可用")
+    return {'success': True}
+
 
 def run_cache(args):
-    """缓存管理: info / clear / sweep"""
+    """缓存管理: info / clear / sweep（C8/F3：--json 也走 envelope）。"""
     from navisv.drivers.cache_manager import CacheManager
 
     action = args.action
-
     if action == 'info':
         stats = CacheManager.cache_stats()
+        if args.json:
+            print(format_cli_json(args, stats))
+            return {'success': True, 'action': action}
         print(f"\n=== navisv 缓存状态 ===")
         print(f"缓存目录: {stats.get('cache_dir', 'N/A')}")
         print(f"数据库:  {stats.get('db_path', 'N/A')}")
         print(f"缓存条目: {stats.get('entries', 0)}")
         size_kb = (stats.get('size_bytes', 0) or 0) // 1024
         print(f"数据大小: {size_kb} KB")
-        return
+        return {'success': True, 'action': action}
 
-    elif action == 'clear':
+    if action == 'clear':
         count = CacheManager.clear_cache()
-        print(f"\n已清除 {count} 条缓存")
-        return
-
-    elif action == 'sweep':
+    else:  # sweep
         count = CacheManager.sweep(max_age_days=args.days)
+
+    result = {'action': action, 'removed': count}
+    if args.json:
+        print(format_cli_json(args, result))
+    elif action == 'clear':
+        print(f"\n已清除 {count} 条缓存")
+    else:
         print(f"\n已清除 {count} 条过期缓存 (>{args.days}天)")
-        return
+    return {'success': True, **result}
 
 
 def main():
@@ -366,6 +541,10 @@ def main():
     parser.add_argument('--format', '-f', choices=['text', 'json', 'dot', 'mermaid', 'all'],
                        help='输出格式: text(默认), json, dot, mermaid, all(同时生成json+图)')
     parser.add_argument('--output', '-o', help='输出文件路径 (all 模式下为目录或前缀)')
+    parser.add_argument('--dry-run', action='store_true',
+                        help='预览写操作，不实际写文件 (C5)')
+    parser.add_argument('--allow-experimental', action='store_true',
+                        help='显式允许调用 exp 层实验命令 (C8，默认拒绝)')
     parser.add_argument('--include', '-I', action='append', help='include 目录')
     parser.add_argument('--rankdir', '-d', choices=['LR', 'TB', 'BT', 'RL'], default='LR',
                        help='图方向: LR=左右(默认), TB=上下, BT=下上, RL=右左')
@@ -632,66 +811,114 @@ def main():
     p.add_argument('--cdc-highlight', action='store_true',
                    help='CDC 相关路径高亮显示')
 
+    # navisv capabilities [op]
+    p = sub.add_parser('capabilities', help='机器可读能力清单 (JSON)')
+    p.add_argument('op', nargs='?', help='可选：查询某个 op 是否支持')
+
+    # C5: 写操作开关同时支持「子命令前」与「子命令后」两种写法。
+    # default=SUPPRESS 保证子命令未显式给出时不覆盖顶层解析结果。
+    for _sub_parser in sub.choices.values():
+        _existing = {
+            s for _action in _sub_parser._actions for s in _action.option_strings
+        }
+        if '--output' in _existing:
+            for _action in _sub_parser._actions:
+                if '--output' in _action.option_strings:
+                    _action.default = argparse.SUPPRESS
+        else:
+            _sub_parser.add_argument(
+                '--output', '-o', default=argparse.SUPPRESS,
+                help='输出文件路径 (也可写在子命令前)',
+            )
+        if '--dry-run' not in _existing:
+            _sub_parser.add_argument(
+                '--dry-run', action='store_true', default=argparse.SUPPRESS,
+                help='预览写操作，不实际写文件 (C5)',
+            )
+
     args = parser.parse_args()
 
+    # C5: 输出路径校验前置——任何编译/建图之前拒绝危险目标。
+    _out_error = _output_path_error(args)
+    if _out_error:
+        return _early_failure(args, _out_error, E_INVALID_REQUEST)
+
+    # C8: 命令分层承诺——未登记命令拒绝，exp 层默认隔离。
+    _tier = tier_for(args.command)
+    if _tier is None:
+        return _early_failure(
+            args,
+            f'command "{args.command}" is not registered in docs/command_tiers.json',
+            E_INVALID_REQUEST,
+        )
+    if _tier == 'exp' and not getattr(args, 'allow_experimental', False):
+        return _early_failure(
+            args,
+            f'command "{args.command}" is experimental; pass --allow-experimental',
+            E_UNSUPPORTED_OP,
+        )
+
     try:
+        result = None  # handler 原始返回值；C1 统一用于推导 rc
         if args.command == 'info':
-            run_info(args)
+            result = run_info(args)
         elif args.command == 'registers':
-            run_registers(args)
+            result = run_registers(args)
         elif args.command == 'ast':
-            run_ast(args)
+            result = run_ast(args)
         elif args.command == 'tools':
-            run_tools(args)
+            result = run_tools(args)
         elif args.command == 'cache':
-            run_cache(args)
+            result = run_cache(args)
         elif args.command == 'check':
-            run_check(args)
+            result = run_check(args)
         elif args.command == 'trace':
-            run_trace(args)
+            result = run_trace(args)
         elif args.command == 'batch-trace':
-            run_batch_trace(args)
+            result = run_batch_trace(args)
         elif args.command == 'timing':
-            run_timing(args)
+            result = run_timing(args)
         elif args.command == 'fanout':
-            run_fanout(args)
+            result = run_fanout(args)
         elif args.command == 'coverage':
-            run_coverage(args)
+            result = run_coverage(args)
         elif args.command == 'dot':
-            run_dot(args)
+            result = run_dot(args)
         elif args.command == 'mermaid':
-            run_mermaid(args)
+            result = run_mermaid(args)
         elif args.command == 'elk':
-            run_elk(args)
+            result = run_elk(args)
         elif args.command == 'fanin-cone':
-            run_fanin_cone(args)
+            result = run_fanin_cone(args)
         elif args.command == 'constraints':
-            run_constraints(args)
+            result = run_constraints(args)
         elif args.command in ('cvar', 'ccons', 'crel'):
-            run_constraint_query(args)
+            result = run_constraint_query(args)
         elif args.command == 'cg-list':
-            run_cg_list(args)
+            result = run_cg_list(args)
         elif args.command == 'cg-check':
-            run_cg_check(args)
+            result = run_cg_check(args)
         elif args.command == 'cg-quality':
-            run_cg_quality(args)
+            result = run_cg_quality(args)
         elif args.command == 'temporal':
-            run_temporal(args)
+            result = run_temporal(args)
         elif args.command == 'sva-align':
-            run_sva_align(args)
+            result = run_sva_align(args)
         elif args.command == 'verify-map':
-            run_verify_map(args)
+            result = run_verify_map(args)
         elif args.command == 'cdc':
             from navisv.graph.cdc_analyzer import run_cdc as run_cdc_fn
-            run_cdc_fn(args)
+            result = run_cdc_fn(args)
         elif args.command == 'clock-stats':
             from navisv.graph.clock_stats import run_clock_stats as run_clock_stats_fn
-            run_clock_stats_fn(args)
+            result = run_clock_stats_fn(args)
         elif args.command == 'eco':
             from navisv.graph.eco_analyzer import run_eco as run_eco_fn
-            run_eco_fn(args)
+            result = run_eco_fn(args)
         elif args.command == 'risk':
-            run_risk(args)
+            result = run_risk(args)
+        elif args.command == 'capabilities':
+            result = run_capabilities(args)
     except Exception as e:
         print(f"错误: {e}", file=sys.stderr)
         candidates = getattr(e, 'candidates', None)
@@ -701,23 +928,27 @@ def main():
                 print(f"  - {candidate}", file=sys.stderr)
             if len(candidates) > 10:
                 print(f"  ... 还有 {len(candidates) - 10} 个", file=sys.stderr)
+        error_payload = e.to_dict() if hasattr(e, 'to_dict') else {
+            'error_code': E_HANDLER_FAILED,
+            'error': str(e),
+        }
+        status = getattr(e, 'status', None) or STATUS_ERROR
         if args.json:
-            payload = {'error': str(e)}
-            if candidates:
-                payload['candidates'] = candidates[:10]
-            if getattr(e, 'status', None):
-                payload['status'] = e.status
-            print(json.dumps(payload))
-        sys.exit(1)
+            print(format_cli_json(args, errors=[error_payload], status=status))
+        # C8/F9：异常路径也走唯一 rc 映射。
+        return exit_code_for(make_envelope(
+            args.command, errors=[error_payload], status=status,
+        ))
+
+    # C1：handler 返回值 -> envelope -> rc，唯一映射；例外清单当前为空。
+    return exit_code_for(cli_envelope(args, result))
 
 
 def run_trace(args):
     """路径追踪"""
     errors = check_tools()
     if errors:
-        for e in errors:
-            print(f"错误: {e}", file=sys.stderr)
-        return {'success': False}
+        return report_failure(args, '; '.join(errors), E_TOOL_UNAVAILABLE)
 
     output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
     try:
@@ -731,7 +962,7 @@ def run_trace(args):
         result = dg.trace_full_path(src, dst)
 
         if args.json:
-            print(json.dumps(result, indent=2, default=str))
+            print(format_cli_json(args, result))
         else:
             if result['success']:
                 print(f"\n路径: {' → '.join([n['signal'].split('.')[-1] for n in result['path']])}")
@@ -755,9 +986,7 @@ def run_batch_trace(args):
     """批量路径追踪"""
     errors = check_tools()
     if errors:
-        for e in errors:
-            print(f"错误: {e}", file=sys.stderr)
-        return {'success': False}
+        return report_failure(args, '; '.join(errors), E_TOOL_UNAVAILABLE)
 
     output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
     try:
@@ -779,7 +1008,7 @@ def run_batch_trace(args):
         result = dg.trace_paths_batch(path_specs)
 
         if args.json:
-            print(json.dumps(result, indent=2, default=str))
+            print(format_cli_json(args, result))
         else:
             summary = result['summary']
             print(f"\n批量路径追踪结果:")
@@ -806,9 +1035,7 @@ def run_timing(args):
     """时序报告"""
     errors = check_tools()
     if errors:
-        for e in errors:
-            print(f"错误: {e}", file=sys.stderr)
-        return {'success': False}
+        return report_failure(args, '; '.join(errors), E_TOOL_UNAVAILABLE)
 
     output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
     try:
@@ -820,7 +1047,7 @@ def run_timing(args):
         report = dg.generate_timing_report(format=args.format or 'text')
 
         if args.json:
-            print(json.dumps(report, indent=2, default=str))
+            print(format_cli_json(args, report))
         else:
             if args.format == 'markdown':
                 md = dg._generate_markdown_report(report)
@@ -837,9 +1064,7 @@ def run_fanout(args):
     """Fan-out 时序分析"""
     errors = check_tools()
     if errors:
-        for e in errors:
-            print(f"错误: {e}", file=sys.stderr)
-        return {'success': False}
+        return report_failure(args, '; '.join(errors), E_TOOL_UNAVAILABLE)
 
     output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
     try:
@@ -852,7 +1077,7 @@ def run_fanout(args):
         loads = dg.get_loads_with_timing(signal)
 
         if args.json:
-            print(json.dumps(loads, indent=2, default=str))
+            print(format_cli_json(args, loads))
         else:
             print(f"\n信号 {args.signal.split('.')[-1]} 的 fan-out ({len(loads)} 负载):\n")
 
@@ -887,9 +1112,7 @@ def run_coverage(args):
     """条件覆盖率分析"""
     errors = check_tools()
     if errors:
-        for e in errors:
-            print(f"错误: {e}", file=sys.stderr)
-        return {'success': False}
+        return report_failure(args, '; '.join(errors), E_TOOL_UNAVAILABLE)
 
     output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
     try:
@@ -910,7 +1133,7 @@ def run_coverage(args):
             coverage = dg.get_condition_coverage(signal)
 
             if args.json:
-                print(json.dumps(coverage, indent=2, default=str))
+                print(format_cli_json(args, coverage))
             else:
                 sig = args.signal.split('.')[-1]
                 print(f"\n信号 {sig} 的条件覆盖率:")
@@ -936,7 +1159,7 @@ def run_coverage(args):
             analysis = dg.analyze_condition_coverage()
 
             if args.json:
-                print(json.dumps(analysis, indent=2, default=str))
+                print(format_cli_json(args, analysis))
             else:
                 print(f"\n条件覆盖率批量分析:")
                 print(f"  总信号数: {analysis['total_signals']}")
@@ -958,11 +1181,11 @@ def run_dot(args):
     """DOT 导出(增强版:模块聚类 + CDC 高亮 + 图例)"""
     errors = check_tools()
     if errors:
-        for e in errors:
-            print(f"错误: {e}", file=sys.stderr)
-        return {'success': False}
+        return report_failure(args, '; '.join(errors), E_TOOL_UNAVAILABLE)
 
-    from navisv.graph.graphviz_exporter import export_risk_dot
+    from navisv.graph.graphviz_exporter import (
+        dot_export_metadata, export_risk_dot,
+    )
 
     output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
     try:
@@ -974,27 +1197,42 @@ def run_dot(args):
 
         # 从 --subgraph 提取 module_prefix
         module_prefix = args.subgraph if args.subgraph else ''
+        max_nodes, max_edges = 200, 500
 
         dot = export_risk_dot(
             dg,
             module_prefix=module_prefix,
-            max_nodes=200,
-            max_edges=500,
+            max_nodes=max_nodes,
+            max_edges=max_edges,
             rankdir=args.rankdir,
             cdc_highlight=args.cdc_highlight,
             show_legend=not args.no_legend,
             cluster_depth=args.cluster_depth,
         )
+        # C5: 视图裁剪口径进入 JSON envelope.scope，不再静默丢节点/边。
+        scope = dot_export_metadata(
+            dg, module_prefix=module_prefix,
+            max_nodes=max_nodes, max_edges=max_edges,
+        )
 
         if args.output:
-            with open(args.output, 'w') as f:
-                f.write(dot)
-            print(f"\nDOT 已导出: {args.output}")
-            print(f"  - 模块聚类: depth={args.cluster_depth}")
-            print(f"  - CDC 高亮: {'是' if args.cdc_highlight else '否'}")
-            print(f"  - 图例: {'显示' if not args.no_legend else '隐藏'}")
+            error = _output_path_error(args)
+            if error:
+                return report_failure(args, error, E_INVALID_REQUEST)
+            _write_text_safe(args.output, dot, args, label='\nDOT 已导出')
+            if args.json:
+                print(format_cli_json(args, {
+                    'format': 'dot',
+                    'output': args.output,
+                    'written': not getattr(args, 'dry_run', False),
+                }, scope=scope))
+            else:
+                print(f"  - 模块聚类: depth={args.cluster_depth}")
+                print(f"  - CDC 高亮: {'是' if args.cdc_highlight else '否'}")
+                print(f"  - 图例: {'显示' if not args.no_legend else '隐藏'}")
         elif args.json:
-            print(dot)
+            print(format_cli_json(args, {'format': 'dot', 'content': dot},
+                                  scope=scope))
         else:
             lines = dot.split('\n')
             print(f"\nDOT 内容 ({len(lines)} 行):")
@@ -1002,6 +1240,12 @@ def run_dot(args):
                 print(f"  {line}")
             if len(lines) > 50:
                 print(f"  ... 还有 {len(lines) - 50} 行")
+        if scope['truncated'] and not args.json:
+            print(f"警告: DOT 视图被截断 ({scope['truncation_reason']})；"
+                  f"节点 {scope['coverage']['checked_nodes']}/"
+                  f"{scope['coverage']['total_nodes']}，"
+                  f"边 {scope['coverage']['checked_edges']}/"
+                  f"{scope['coverage']['total_edges']}", file=sys.stderr)
 
         return {'success': True}
     finally:
@@ -1012,11 +1256,11 @@ def run_mermaid(args):
     """Mermaid 导出(增强版:模块分组 + CDC 高亮 + 图例注释)"""
     errors = check_tools()
     if errors:
-        for e in errors:
-            print(f"错误: {e}", file=sys.stderr)
-        return {'success': False}
+        return report_failure(args, '; '.join(errors), E_TOOL_UNAVAILABLE)
 
-    from navisv.graph.graphviz_exporter import export_risk_mermaid
+    from navisv.graph.graphviz_exporter import (
+        dot_export_metadata, export_risk_mermaid,
+    )
 
     output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
     try:
@@ -1035,16 +1279,29 @@ def run_mermaid(args):
             rankdir=args.rankdir,
             cdc_highlight=args.cdc_highlight,
         )
+        scope = dot_export_metadata(
+            dg, module_prefix=module_prefix, max_nodes=200, max_edges=0,
+        )
+        scope['view'] = 'risk-mermaid'
 
         if args.output:
-            with open(args.output, 'w') as f:
-                f.write(mermaid)
-            print(f"\nMermaid 已导出: {args.output}")
-            print(f"  - 模块分组: depth={args.cluster_depth}")
-            print(f"  - CDC 高亮: {'是' if args.cdc_highlight else '否'}")
-            print(f"  - 图例: {'显示' if not args.no_legend else '隐藏'}")
+            error = _output_path_error(args)
+            if error:
+                return report_failure(args, error, E_INVALID_REQUEST)
+            _write_text_safe(args.output, mermaid, args, label='\nMermaid 已导出')
+            if args.json:
+                print(format_cli_json(args, {
+                    'format': 'mermaid',
+                    'output': args.output,
+                    'written': not getattr(args, 'dry_run', False),
+                }, scope=scope))
+            else:
+                print(f"  - 模块分组: depth={args.cluster_depth}")
+                print(f"  - CDC 高亮: {'是' if args.cdc_highlight else '否'}")
+                print(f"  - 图例: {'显示' if not args.no_legend else '隐藏'}")
         elif args.json:
-            print(mermaid)
+            print(format_cli_json(args, {'format': 'mermaid', 'content': mermaid},
+                                  scope=scope))
         else:
             lines = mermaid.split('\n')
             print(f"\nMermaid 内容 ({len(lines)} 行):")
@@ -1052,6 +1309,9 @@ def run_mermaid(args):
                 print(f"  {line}")
             if len(lines) > 60:
                 print(f"  ... 还有 {len(lines) - 60} 行")
+        if scope['truncated'] and not args.json:
+            print(f"警告: Mermaid 视图被截断 ({scope['truncation_reason']})",
+                  file=sys.stderr)
 
         return {'success': True}
     finally:
@@ -1071,9 +1331,7 @@ def run_elk(args):
     """
     errors = check_tools()
     if errors:
-        for e in errors:
-            print(f'错误: {e}', file=sys.stderr)
-        return {'success': False}
+        return report_failure(args, '; '.join(errors), E_TOOL_UNAVAILABLE)
 
     import glob as _glob
     from navisv.parsers.ast_parser import ASTParser
@@ -1086,11 +1344,9 @@ def run_elk(args):
     # (Step 4) 解析 files / filelist 二选一
     files = args.file or []
     if args.filelist and files:
-        print('错误: --filelist 和 file 不能同时使用 (二选一)', file=sys.stderr)
-        return {'success': False}
+        return report_failure(args, '--filelist 和 file 不能同时使用 (二选一)')
     if not args.filelist and not files:
-        print('错误: 必须提供 file 或 --filelist', file=sys.stderr)
-        return {'success': False}
+        return report_failure(args, '必须提供 file 或 --filelist')
 
     output_dir = tempfile.mkdtemp(prefix='navisv_elk_')
     try:
@@ -1118,16 +1374,34 @@ def run_elk(args):
             scope=args.scope,
         ).from_graph_builder(gb)
         elk_json = exporter.to_elk_json()
+        # C5: controlflow/modules 当前复用 dataflow 配置，口径必须显式化
+        if args.view != 'dataflow':
+            elk_json.setdefault('properties', {})['view_semantics'] = (
+                'dataflow-reuse: controlflow/modules 尚未提供独立边语义'
+            )
 
         # (Stage 3) 输出路径: 默认 <file>.elk.html (用第一个文件作 basename)
         primary_file = files[0] if files else args.filelist
         if args.output is None:
             base = os.path.splitext(os.path.basename(primary_file))[0]
             args.output = f'{base}.elk.html'
+        error = _output_path_error(args)
+        if error:
+            return report_failure(args, error, E_INVALID_REQUEST)
+        # 独立审查 F4：ELK 不支持目录形态 -o；顶层校验对目录早退，这里显式拒绝。
+        if os.path.isdir(args.output):
+            return report_failure(
+                args, f'ELK 的 -o 必须是文件路径，不能是目录: {args.output}',
+                E_INVALID_REQUEST,
+            )
         ext = os.path.splitext(args.output)[1].lower()
 
+        _notice = sys.stderr if args.json else sys.stdout
         if ext == '.html':
-            exporter.export_html(args.output)
+            if getattr(args, 'dry_run', False):
+                print(f'[dry-run] 不写入 {args.output}', file=_notice)
+            else:
+                exporter.export_html(args.output)
         elif ext in ('.svg', '.png'):
             positioned = run_elk_layout(elk_json, direction=args.direction)
             svg = render_svg(
@@ -1136,8 +1410,9 @@ def run_elk(args):
                 subtitle=f'filter_clock_reset={args.filter_clock_reset}, cdc_highlight={args.cdc_highlight}',
             )
             if ext == '.svg':
-                with open(args.output, 'w') as f:
-                    f.write(svg)
+                _write_text_safe(args.output, svg, args)
+            elif getattr(args, 'dry_run', False):
+                print(f'[dry-run] 不生成 PNG {args.output}', file=_notice)
             else:  # .png
                 import subprocess
                 tmp_svg = f'/tmp/_elk_{os.getpid()}.svg'
@@ -1155,12 +1430,36 @@ def run_elk(args):
                     if os.path.exists(tmp_svg):
                         os.remove(tmp_svg)
         else:
-            with open(args.output, 'w') as f:
-                json.dump(elk_json, f, indent=2, default=str)
+            _write_text_safe(
+                args.output,
+                format_cli_json(args, elk_json),
+                args,
+            )
 
-        # (Stage 3) 报告元数据
+        # (Stage 3) 报告元数据：C8/F3 把 --json 收进 envelope；F4 dry-run 不再报成功。
         props = elk_json.get('properties', {})
-        print(f'\n✅ ELK 输出: {args.output}')
+        dry_run = getattr(args, 'dry_run', False)
+        summary = {
+            'output': args.output,
+            'written': not dry_run,
+            'view': args.view,
+            'filter_clock_reset': filter_cr,
+            'direction': args.direction,
+            'children': len(elk_json['children']),
+            'edges': len(elk_json['edges']),
+            'filtered_edges': props.get('filtered_edges'),
+            'self_loops_removed': props.get('self_loops_removed'),
+            'orphan_nodes_removed': props.get('orphan_nodes_removed'),
+            'view_semantics': props.get('view_semantics'),
+        }
+        if args.json:
+            print(format_cli_json(args, summary))
+            return {'success': True}
+
+        if dry_run:
+            print(f'\n[dry-run] ELK 视图未写入 {args.output}（仅计算与预览）')
+        else:
+            print(f'\n✅ ELK 输出: {args.output}')
         print(f'  view: {args.view}')
         print(f'  filter_clock_reset: {filter_cr}')
         print(f'  direction: {args.direction}')
@@ -1182,9 +1481,7 @@ def run_fanin_cone(args):
     """Fan-in 锥分析"""
     errors = check_tools()
     if errors:
-        for e in errors:
-            print(f"错误: {e}", file=sys.stderr)
-        return {'success': False}
+        return report_failure(args, '; '.join(errors), E_TOOL_UNAVAILABLE)
 
     output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
     try:
@@ -1195,11 +1492,23 @@ def run_fanin_cone(args):
 
         depth = args.depth or 3
         signal = resolve_cli_signal(dg, args.signal)
-        cone = dg.get_fanin_cone(signal, depth=depth)
+        explained = dg.get_fanin_cone_explain(signal, depth=depth)
+        cone = explained['nodes']
+        scope = {
+            'depth': depth,
+            'truncated': explained['truncated'],
+            'truncation_reason': explained['truncation_reason'],
+            'coverage': explained['coverage'],
+        }
 
         if args.json:
-            print(json.dumps(list(cone), indent=2))
+            print(format_cli_json(args, sorted(cone), scope=scope))
         else:
+            if explained['truncated']:
+                print(
+                    f"警告: fan-in 锥被截断 ({explained['truncation_reason']})",
+                    file=sys.stderr,
+                )
             sig = args.signal.split('.')[-1]
             print(f"\n信号 {sig} 的 fan-in 锥 (深度 {depth}):")
             print(f"  影响信号数: {len(cone)}")
@@ -1226,8 +1535,7 @@ def run_constraints(args):
         dd.build()
         cg = dd.constraint_graph
         if not cg:
-            print('错误: ConstraintGraph 未构建', file=sys.stderr)
-            return {'success': False}
+            return report_failure(args, 'ConstraintGraph 未构建')
 
         if args.json:
             classes = cg.get_classes()
@@ -1242,7 +1550,7 @@ def run_constraints(args):
                     'variables': vars_list,
                     'constraints': cons,
                 })
-            print(json.dumps(result, indent=2, ensure_ascii=False))
+            print(format_cli_json(args, result))
         else:
             classes = cg.get_classes()
             print(f'\n类 ({len(classes)}):')
@@ -1294,8 +1602,7 @@ def run_constraint_query(args):
         dd.build()
         cg = dd.constraint_graph
         if not cg:
-            print('错误: ConstraintGraph 未构建', file=sys.stderr)
-            return {'success': False}
+            return report_failure(args, 'ConstraintGraph 未构建')
 
         if args.command == 'cvar':
             # Q1: 变量在哪些约束中
@@ -1304,7 +1611,7 @@ def run_constraint_query(args):
                 include_composition=args.composition,
             )
             if args.json:
-                print(json.dumps(cons, indent=2, ensure_ascii=False))
+                print(format_cli_json(args, cons))
             else:
                 var_name = args.variable.split('.')[-1]
                 print(f'\n变量 {var_name} 的约束 ({len(cons)}):')
@@ -1327,7 +1634,7 @@ def run_constraint_query(args):
             # Q2: 约束影响哪些变量
             vars_list = cg.get_variables_in_constraint(args.constraint)
             if args.json:
-                print(json.dumps(vars_list, indent=2, ensure_ascii=False))
+                print(format_cli_json(args, vars_list))
             else:
                 cons_name = args.constraint.split('.')[-1]
                 print(f'\n约束 {cons_name} 影响的变量 ({len(vars_list)}):')
@@ -1341,7 +1648,7 @@ def run_constraint_query(args):
             # Q3: 变量关系
             rel = cg.get_constraint_relationship(args.var1, args.var2)
             if args.json:
-                print(json.dumps(rel, indent=2, ensure_ascii=False))
+                print(format_cli_json(args, rel))
             else:
                 shared = rel['shared_constraints']
                 print(f'\n变量关系:')
@@ -1367,8 +1674,7 @@ def run_cg_list(args):
         dd.build()
         cg = dd.covergroups
         if not cg:
-            print('错误: CovergroupAnalyzer 未构建', file=sys.stderr)
-            return {'success': False}
+            return report_failure(args, 'CovergroupAnalyzer 未构建')
 
         if args.json:
             cgs = cg.get_covergroups()
@@ -1381,7 +1687,7 @@ def run_cg_list(args):
                     cp_data.append({**cp, 'bins': bins})
                 crosses = cg.get_crosses(info['name'])
                 result.append({**info, 'coverpoints': cp_data, 'crosses': crosses})
-            print(json.dumps(result, indent=2, ensure_ascii=False))
+            print(format_cli_json(args, result))
         else:
             cgs = cg.get_covergroups()
             print(f'\nCoverGroup ({len(cgs)}):')
@@ -1419,13 +1725,12 @@ def run_cg_check(args):
         dd.build()
         cg = dd.covergroups
         if not cg:
-            print('错误: CovergroupAnalyzer 未构建', file=sys.stderr)
-            return {'success': False}
+            return report_failure(args, 'CovergroupAnalyzer 未构建')
 
         result = cg.check_bin_constraint_consistency(args.variable, args.cg, args.cp)
 
         if args.json:
-            print(json.dumps(result, indent=2, ensure_ascii=False))
+            print(format_cli_json(args, result))
         else:
             var_name = args.variable.split('.')[-1]
             print(f'\n{var_name} 的一致性检查:')
@@ -1458,8 +1763,7 @@ def run_cg_quality(args):
         dd.build()
         cg = dd.covergroups
         if not cg:
-            print('错误: CovergroupAnalyzer 未构建', file=sys.stderr)
-            return {'success': False}
+            return report_failure(args, 'CovergroupAnalyzer 未构建')
 
         if args.variable and args.cg and args.cp:
             # coverpoint 级别
@@ -1467,7 +1771,7 @@ def run_cg_quality(args):
                 args.variable, args.cg, args.cp, signal_type=args.type
             )
             if args.json:
-                print(json.dumps(result, indent=2, ensure_ascii=False))
+                print(format_cli_json(args, result))
             else:
                 var_name = args.variable.split('.')[-1]
                 score = next((r for r in result if r['type'] == 'score'), {})
@@ -1481,7 +1785,7 @@ def run_cg_quality(args):
             # covergroup 级别
             result = cg.check_cg_quality(args.cg)
             if args.json:
-                print(json.dumps(result, indent=2, ensure_ascii=False))
+                print(format_cli_json(args, result))
             else:
                 score = next((r for r in result if r['type'] == 'score'), {})
                 print(f'\n{args.cg} 的质量评估 (score={score.get("value", "?")})')
@@ -1491,8 +1795,7 @@ def run_cg_quality(args):
                     elif r['type'] == 'info':
                         print(f'  i️  {r["reason"]}')
         else:
-            print('错误: 需要指定 cg 名称', file=sys.stderr)
-            return {'success': False}
+            return report_failure(args, '需要指定 cg 名称')
 
         return {'success': True}
     finally:
@@ -1521,6 +1824,9 @@ def _write_multi_output(json_data, mermaid_content, dot_content, args, prefix='n
     import os
 
     output = getattr(args, 'output', None)
+    error = _output_path_error(args)
+    if error:
+        raise ValueError(error)
 
     if output:
         # 指定了输出路径
@@ -1535,37 +1841,21 @@ def _write_multi_output(json_data, mermaid_content, dot_content, args, prefix='n
         mmd_path = base + '.mmd'
         dot_path = base + '.dot'
 
-        with open(json_path, 'w') as f:
-            json.dump(json_data, f, indent=2, ensure_ascii=False, default=str)
-        with open(mmd_path, 'w') as f:
-            f.write(mermaid_content)
-        with open(dot_path, 'w') as f:
-            f.write(dot_content)
-
-        print(f'JSON:     {json_path}')
-        print(f'Mermaid:  {mmd_path}')
-        print(f'DOT:      {dot_path}')
+        _write_text_safe(
+            json_path,
+            format_cli_json(args, json_data),
+            args,
+        )
+        _write_text_safe(mmd_path, mermaid_content, args)
+        _write_text_safe(dot_path, dot_content, args)
     else:
-        # 无输出路径: JSON 打印到 stdout,图打印到 stdout
-        print('=== JSON ===')
-        print(json.dumps(json_data, indent=2, ensure_ascii=False, default=str))
-        print()
-        print('=== Mermaid ===')
-        print(mermaid_content)
-        print()
-        print('=== DOT ===')
-        print(dot_content)
-
-
-def _write_output(content, args, default_ext='.txt'):
-    """写输出到文件或标准输出"""
-    output = getattr(args, 'output', None)
-    if output:
-        with open(output, 'w') as f:
-            f.write(content)
-        print(f"已保存到: {output}")
-    else:
-        print(content)
+        # C8/F10: --format all 的 stdout 只放 envelope；人读的图文本走 stderr，
+        # 终端仍能看到全部内容，机器消费 stdout 时不会被裸 DOT/Mermaid 污染。
+        print(format_cli_json(args, json_data))
+        print('=== Mermaid ===', file=sys.stderr)
+        print(mermaid_content, file=sys.stderr)
+        print('=== DOT ===', file=sys.stderr)
+        print(dot_content, file=sys.stderr)
 
 
 def _export_temporal_dot(dg, relations, title='temporal', cdc_edge_pairs=None, cdc_node_set=None):
@@ -1806,11 +2096,12 @@ def _export_sva_align_mermaid(uncovered, suggestions):
 
 
 def _write_output(content, args, default_ext='.txt'):
-    """写输出到文件或标准输出"""
-    if hasattr(args, 'output') and args.output:
-        with open(args.output, 'w') as f:
-            f.write(content)
-        print(f"已保存到: {args.output}")
+    """写输出到文件或标准输出（C5：防覆盖 + dry-run）。"""
+    error = _output_path_error(args)
+    if error:
+        raise ValueError(error)
+    if getattr(args, 'output', None):
+        _write_text_safe(args.output, content, args, label='已保存到')
     else:
         print(content)
 
@@ -1821,9 +2112,7 @@ def run_temporal(args):
 
     errors = check_tools()
     if errors:
-        for e in errors:
-            print(f"错误: {e}", file=sys.stderr)
-        return {'success': False}
+        return report_failure(args, '; '.join(errors), E_TOOL_UNAVAILABLE)
 
     output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
     try:
@@ -1873,7 +2162,7 @@ def run_temporal(args):
                 _write_multi_output(json_data, _export_temporal_mermaid(dg, relations, cdc_edge_pairs=cdc_edge_pairs, cdc_node_set=cdc_node_set),
                     _export_temporal_dot(dg, relations, cdc_edge_pairs=cdc_edge_pairs, cdc_node_set=cdc_node_set), args, 'temporal_pair')
             elif fmt == 'json':
-                print(json.dumps(json_data, indent=2, ensure_ascii=False))
+                print(format_cli_json(args, json_data))
             elif fmt == 'dot':
                 _write_output(_export_temporal_dot(dg, relations, cdc_edge_pairs=cdc_edge_pairs, cdc_node_set=cdc_node_set), args)
             elif fmt == 'mermaid':
@@ -1927,7 +2216,7 @@ def run_temporal(args):
                 _write_multi_output(json_data, _export_temporal_mermaid(dg, relations, cdc_edge_pairs=cdc_edge_pairs, cdc_node_set=cdc_node_set),
                     _export_temporal_dot(dg, relations, cdc_edge_pairs=cdc_edge_pairs, cdc_node_set=cdc_node_set), args, f'temporal_{args.src.split(".")[-1]}')
             elif fmt == 'json':
-                print(json.dumps(json_data, indent=2, ensure_ascii=False))
+                print(format_cli_json(args, json_data))
             elif fmt == 'dot':
                 _write_output(_export_temporal_dot(dg, relations, cdc_edge_pairs=cdc_edge_pairs, cdc_node_set=cdc_node_set), args)
             elif fmt == 'mermaid':
@@ -1976,7 +2265,7 @@ def run_temporal(args):
                 _write_multi_output(json_data, _export_temporal_mermaid(dg, relations, cdc_edge_pairs=cdc_edge_pairs, cdc_node_set=cdc_node_set),
                     _export_temporal_dot(dg, relations, cdc_edge_pairs=cdc_edge_pairs, cdc_node_set=cdc_node_set), args, 'temporal_registers')
             elif fmt == 'json':
-                print(json.dumps(json_data, indent=2, ensure_ascii=False))
+                print(format_cli_json(args, json_data))
             elif fmt == 'dot':
                 _write_output(_export_temporal_dot(dg, relations, cdc_edge_pairs=cdc_edge_pairs, cdc_node_set=cdc_node_set), args)
             elif fmt == 'mermaid':
@@ -2000,9 +2289,7 @@ def run_sva_align(args):
 
     errors = check_tools()
     if errors:
-        for e in errors:
-            print(f"错误: {e}", file=sys.stderr)
-        return {'success': False}
+        return report_failure(args, '; '.join(errors), E_TOOL_UNAVAILABLE)
 
     output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
     try:
@@ -2024,6 +2311,12 @@ def run_sva_align(args):
         json_data = {
             'total_uncovered': len(uncovered),
             'paths': uncovered[:args.limit],
+            'coverage': aligner.sampling_metadata(),
+            'degraded': sva_parser is None,
+            'degradation_reasons': (
+                ['SVA parser unavailable; coverage result is unknown']
+                if sva_parser is None else []
+            ),
         }
 
         # 生成 SVA 建议
@@ -2037,7 +2330,18 @@ def run_sva_align(args):
             _write_multi_output(json_data, _export_sva_align_mermaid(uncovered[:args.limit], suggestions),
                 _export_sva_align_dot(uncovered[:args.limit], suggestions), args, 'sva_alignment')
         elif fmt == 'json':
-            print(json.dumps(json_data, indent=2, ensure_ascii=False))
+            json_errors = (
+                [{
+                    'error_code': E_TOOL_UNAVAILABLE,
+                    'error': json_data['degradation_reasons'][0],
+                }] if json_data['degraded'] else []
+            )
+            print(format_cli_json(
+                args, json_data,
+                errors=json_errors,
+                status='unknown' if json_errors else None,
+                scope=json_data['coverage'],
+            ))
         elif fmt == 'dot':
             _write_output(_export_sva_align_dot(uncovered[:args.limit], suggestions), args)
         elif fmt == 'mermaid':
@@ -2069,9 +2373,7 @@ def run_verify_map(args):
 
     errors = check_tools()
     if errors:
-        for e in errors:
-            print(f"错误: {e}", file=sys.stderr)
-        return {'success': False}
+        return report_failure(args, '; '.join(errors), E_TOOL_UNAVAILABLE)
 
     output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
     try:
@@ -2117,7 +2419,7 @@ def run_verify_map(args):
         if fmt == 'all':
             _write_multi_output(json_data, mermaid_content, dot_content, args, 'verify_map')
         elif fmt == 'json':
-            print(json.dumps(json_data, indent=2, ensure_ascii=False))
+            print(format_cli_json(args, json_data))
         elif fmt == 'dot':
             _write_output(dot_content, args)
         elif fmt == 'mermaid':
@@ -2184,13 +2486,14 @@ def run_verify_map(args):
 
 def run_risk(args):
     """信号风险/复杂度分析"""
-    from navisv.graph.risk_analyzer import RiskAnalyzer, export_risk_json, export_risk_dot, export_risk_mermaid
+    from navisv.graph.risk_analyzer import (
+        RiskAnalyzer, export_risk_json,
+        export_risk_dot_from_report, export_risk_mermaid_from_report,
+    )
 
     errors = check_tools()
     if errors:
-        for e in errors:
-            print(f"错误: {e}", file=sys.stderr)
-        return {'success': False}
+        return report_failure(args, '; '.join(errors), E_TOOL_UNAVAILABLE)
 
     output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
     try:
@@ -2215,15 +2518,15 @@ def run_risk(args):
             cdc_node_set = _get_cdc_node_set(dg, module_prefix)
 
         json_data = export_risk_json(report)
-        dot_content = export_risk_dot(report, rankdir=args.rankdir,
+        dot_content = export_risk_dot_from_report(report, rankdir=args.rankdir,
                                       cdc_edge_pairs=cdc_edge_pairs, cdc_node_set=cdc_node_set)
-        mermaid_content = export_risk_mermaid(report, rankdir=args.rankdir,
+        mermaid_content = export_risk_mermaid_from_report(report, rankdir=args.rankdir,
                                               cdc_edge_pairs=cdc_edge_pairs, cdc_node_set=cdc_node_set)
 
         if fmt == 'all':
             _write_multi_output(json_data, mermaid_content, dot_content, args, 'risk_analysis')
         elif fmt == 'json':
-            print(json.dumps(json_data, indent=2, ensure_ascii=False))
+            print(format_cli_json(args, json_data))
         elif fmt == 'dot':
             _write_output(dot_content, args)
         elif fmt == 'mermaid':
@@ -2292,4 +2595,4 @@ def run_risk(args):
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

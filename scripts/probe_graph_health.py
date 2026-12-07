@@ -123,13 +123,34 @@ def main(argv=None) -> int:
     parser.add_argument('--ast-json', required=True, help='slang --ast-json 输出')
     parser.add_argument('--source-file', action='append', default=[],
                         help='设计源文件（可重复，用于源码片段提取）')
+    parser.add_argument('--gate', action='store_true',
+                        help='C7: 作为门禁运行，出现重复段 id / 悬空边符号时 rc=1')
     args = parser.parse_args(argv)
 
     dg, netlist, ast = build_from_files(
         args.netlist, args.ast_json, args.source_file
     )
-    print(json.dumps(analyze_graph(dg, netlist, ast), indent=2, ensure_ascii=False))
-    return 0
+    report = analyze_graph(dg, netlist, ast)
+
+    # C7: 诊断脚本升级为可阻断的门禁；status 字段让 CI/agent 无需解析数值。
+    violations = []
+    if args.gate:
+        graph_stats = report['graph']
+        if graph_stats['ids_with_repeated_segment']:
+            violations.append(
+                f"重复段 id: {graph_stats['repeated_ids'][:5]}"
+            )
+        edge_stats = report.get('sources', {}).get('edge_symbols')
+        if edge_stats and edge_stats['not_in_netlist_paths']:
+            violations.append(
+                f"边符号不在 netlist 节点中: {edge_stats['not_in_netlist_paths']} 条"
+            )
+    report['status'] = 'fail' if violations else 'ok'
+    if violations:
+        report['violations'] = violations
+
+    print(json.dumps(report, indent=2, ensure_ascii=False, sort_keys=True))
+    return 1 if violations else 0
 
 
 if __name__ == '__main__':

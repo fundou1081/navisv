@@ -15,6 +15,10 @@ import tempfile
 import networkx as nx
 from typing import Dict, List, Any, Optional, Tuple
 
+from navisv.contracts import (
+    PATH_MODE_DATA, PATH_MODE_NONE, PATH_MODE_STRUCTURAL, PATH_MODE_UNKNOWN,
+)
+
 
 class PathTracer:
     """信号路径追踪"""
@@ -49,10 +53,13 @@ class PathTracer:
             }
         """
         if not self.netlist_driver:
+            # C2: 依赖缺失 ≠ 路径不存在；必须是 unknown。
             return {
                 'from': from_signal, 'to': to_signal, 'path': [], 'success': False,
-                'result': None, 'status': 'not_found',
-                'error': 'netlist driver unavailable',
+                'result': None, 'status': 'unknown',
+                'error': 'netlist driver unavailable; path existence is unknown',
+                'source': 'unavailable',
+                'mode': PATH_MODE_UNKNOWN,
             }
 
         result = self.netlist_driver.run_path_trace(from_signal, to_signal)
@@ -83,6 +90,8 @@ class PathTracer:
             'result': path_nodes if found else None,
             'status': 'found' if found else 'not_found',
             'error': None if found else 'netlist path trace failed',
+            'source': 'netlist',
+            'mode': PATH_MODE_DATA,
         }
 
     def trace_full_path(self, src: str, dst: str) -> Dict[str, Any]:
@@ -133,7 +142,10 @@ class PathTracer:
         # 1. 尝试 networkx shortest_path (时序边: clk/rst_n → register)
         try:
             nx_path = nx.shortest_path(self._graph, src, dst)
-            return self._build_trace_result(nx_path, src, dst)
+            traced = self._build_trace_result(nx_path, src, dst)
+            traced['source'] = 'graph'
+            traced['mode'] = PATH_MODE_STRUCTURAL
+            return traced
         except (nx.NodeNotFound, nx.NetworkXNoPath):
             pass
 
@@ -141,7 +153,10 @@ class PathTracer:
         if self.netlist_driver:
             result = self.netlist_driver.run_path_trace(src, dst)
             if result['success']:
-                return self._build_trace_from_netlist(result['stdout'], src, dst)
+                traced = self._build_trace_from_netlist(result['stdout'], src, dst)
+                traced['source'] = 'netlist-fallback'
+                traced['mode'] = PATH_MODE_DATA
+                return traced
 
         # 3. 路径不存在 - 检查原因
         src_exists = src in self._graph
@@ -168,6 +183,8 @@ class PathTracer:
             'status': status,
             'error': error,
             'result': None,
+            'source': 'none',
+            'mode': PATH_MODE_NONE,
             'path': [],
             'summary': {
                 'reset_safe': False,

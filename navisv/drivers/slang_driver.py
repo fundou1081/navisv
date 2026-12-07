@@ -90,7 +90,7 @@ class SlangDriver:
             cmd.extend(['-I', inc_dir])
 
         # 宏定义
-        for macro, value in self.defines.items():
+        for macro, value in sorted(self.defines.items()):
             if value:
                 cmd.extend(['-D', f'{macro}={value}'])
             else:
@@ -101,7 +101,7 @@ class SlangDriver:
             cmd.extend(['--top', self.top])
 
         # 参数覆盖
-        for name, value in self.params.items():
+        for name, value in sorted(self.params.items()):
             cmd.extend(['-G', f'{name}={value}'])
 
         # AST JSON 输出
@@ -464,8 +464,20 @@ class SlangDriver:
                     warnings_list = []
                     error_count = 1
             
+            # C1: slang 进程非零返回但 diagnostics 为空（如文件不存在）也是
+            # operational failure，不能因为解析不到诊断就报成功。
+            operational_failure = result.returncode != 0
+            if operational_failure and not errors:
+                errors = [{
+                    'severity': 'Error',
+                    'message': (result.stderr or result.stdout or
+                                f'slang exited with code {result.returncode}').strip(),
+                    'file': '', 'line': 0,
+                }]
+                error_count = max(error_count, 1)
+
             return {
-                'success': error_count == 0,
+                'success': error_count == 0 and not operational_failure,
                 'returncode': result.returncode,
                 'error_count': error_count,
                 'warning_count': warning_count,
