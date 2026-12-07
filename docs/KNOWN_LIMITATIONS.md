@@ -87,6 +87,19 @@
     或 `python3 cli.py`。缺 `networkx` 时 wrapper 会打印当前解释器路径与安装命令。
 17. **首次安装**：`docs/GETTING_STARTED.md` 是从零到第一条真实命令的实跑流程；
     使用 `--prefix DIR` 时 `.navisv_env` 指向安装目录里的二进制，而非源码编译目录。
+18. **跨模块同名信号（真实语料发现，已修复）**：`ast_analyzer._extract_expr_path()` 曾按
+    后缀取第一个同名节点，导致 `top.u_b.q` 的时钟串成 `top.u_a.clk` 且漏报 `top.u_a.q`。
+    现按实例作用域优先，并对 generate 下标（`g_core` vs `g_core[0]`）做归一化消歧；
+    仍无法唯一确定时返回 unknown，不再静默猜一个。回归见 `tests/test_real_corpus_regression.py`。
+19. **`cdc` / `clock-stats` + `--filelist`（已修复）**：两个入口改为统一 driver 构造，
+    JSON 走 envelope、异常走失败报告；不再裸 traceback / 空 stdout（P1-1）。
+20. **缓存命中口径（已修复）**：命中时恢复 `design_graph.pkl` 并跳过 `_add_edges`，日志如实声明；
+    缓存 key 升 `navisv-cache-v3:` 并纳入 filelist 文本及其源文件字节，不同设计不再串缓存
+    （P2-1 与 R4.4 新发现）。代码语义变更后仍需人工 bump 版本前缀，否则可能复用旧图。
+21. **`check` 的边界（已修复声明）**：固定使用 `--lint-only`，不检查 package/module 闭合性；
+    envelope 现在通过 `scope.check_mode='lint-only'` / `scope.elaborated=false` 明示（P2-2）。
+22. **location 路径基准（已修复）**：AST 条件与 netlist fan-in/out 的源码位置统一转绝对路径，
+    同一设计从不同 cwd 查询得到相同 location（P2-3）。
 
 ## 4. 变更规则
 

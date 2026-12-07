@@ -206,7 +206,7 @@ def build_design_driver(args, files, filelist=None, **kwargs) -> DesignDriver:
     return DesignDriver(
         files,
         output_dir=kwargs.pop('output_dir'),
-        include_dirs=args.include or [],
+        include_dirs=getattr(args, 'include', None) or [],
         filelist=filelist,
         single_unit=getattr(args, 'single_unit', False),
         **kwargs,
@@ -401,19 +401,32 @@ def run_ast(args):
         dd = build_design_driver(args, files, filelist=filelist, output_dir=output_dir)
         dd.build()
 
-        ast_json = os.path.join(output_dir, 'ast.json')
+        # P1-2：缓存命中时 driver 会把 output_dir 指向缓存目录，原临时目录
+        # 里没有 ast.json。必须从 driver 实际使用的目录读取。
+        ast_json = os.path.join(dd.output_dir, 'ast.json')
+        if not os.path.isfile(ast_json):
+            return report_failure(args, f'AST JSON 未生成: {ast_json}', E_HANDLER_FAILED)
+
+        with open(ast_json, encoding='utf-8') as f:
+            raw = f.read()
+        data = json.loads(raw)
+
+        error = _output_path_error(args)
+        if error:
+            return report_failure(args, error, E_INVALID_REQUEST)
+        if args.output:
+            _write_text_safe(args.output, raw, args, label='AST 已保存')
 
         if args.json:
             # 独立审查 F2：AST 原文必须收进 envelope.result，不能裸 print JSON。
-            with open(ast_json, encoding='utf-8') as f:
-                print(format_cli_json(args, json.load(f)))
+            print(format_cli_json(args, data))
         else:
-            size = os.path.getsize(ast_json)
             print(f"AST 已生成: {ast_json}")
-            print(f"大小: {size} bytes")
+            print(f"大小: {len(raw)} bytes")
 
-        return {'success': True, 'ast_json': ast_json}
+        return {'success': True, 'ast_json': ast_json, 'output': args.output}
     finally:
+        # 只清理本命令的临时目录；缓存目录必须保留。
         import shutil
         shutil.rmtree(output_dir, ignore_errors=True)
 
@@ -444,9 +457,15 @@ def run_check(args):
             single_unit=args.single_unit,
         )
 
+    # P2-2：check 只做 lint，不检查 package/module 闭合性；口径必须进 envelope。
+    result['mode'] = 'lint-only'
+    result['elaborated'] = False
+    check_scope = {'check_mode': 'lint-only', 'elaborated': False}
+
     if args.json:
-        print(format_cli_json(args, result))
+        print(format_cli_json(args, result, scope=check_scope))
     else:
+        print("[check] lint-only：仅语法检查，未做 elaborate（package/module 闭合性未验证）")
         if result['success']:
             print("\n✅ 编译检查通过 (error=0, warning={warning})".format(warning=result['warning_count']))
         else:

@@ -72,19 +72,20 @@ class ClockStatsAnalyzer:
 
 
 def run_clock_stats(args):
-    """CLI 入口"""
-    import tempfile, os, sys, json
-    from navisv import DesignDriver
+    """CLI 入口（P1-1：统一 driver 构造 + envelope 输出）。"""
+    import tempfile
+    import os
+    from cli import _resolve_design_input, build_design_driver, format_cli_json, report_failure
+    from navisv.contracts import E_TOOL_UNAVAILABLE, E_HANDLER_FAILED
 
     slang_bin = os.environ.get('NAVISV_SLANG_BIN', '~/my_dv_proj/slang/slang')
     if not os.path.exists(os.path.expanduser(slang_bin)):
-        print(f'错误: slang not found at {slang_bin}', file=sys.stderr)
-        return {'success': False}
+        return report_failure(args, f'slang not found at {slang_bin}', E_TOOL_UNAVAILABLE)
 
     output_dir = tempfile.mkdtemp(prefix='navisv_clock_')
     try:
-        dd = DesignDriver([args.file], output_dir=output_dir,
-                         include_dirs=args.include or [], cache=True)
+        files, filelist = _resolve_design_input(args)
+        dd = build_design_driver(args, files, filelist=filelist, output_dir=output_dir)
         dd.build()
         dg = dd.design_graph
 
@@ -97,19 +98,23 @@ def run_clock_stats(args):
                     break
 
         analyzer = ClockStatsAnalyzer(dg, module_prefix=module_prefix)
-        result = analyzer.analyze()
+        analysis = analyzer.analyze()
+        data = _to_dict(analysis)
 
         fmt = getattr(args, 'format', 'text') or 'text'
-        if fmt == 'text':
-            _print_stats(result)
+        if getattr(args, 'json', False):
+            print(format_cli_json(args, data))
+        elif fmt == 'text':
+            _print_stats(analysis)
         elif fmt == 'json':
-            print(json.dumps(_to_dict(result), indent=2, ensure_ascii=False))
+            print(format_cli_json(args, data))
 
-        return {'success': True}
+        return {'success': True, 'report': data}
     except Exception as e:
-        print(f'错误: {e}', file=sys.stderr)
-        import traceback; traceback.print_exc()
-        return {'success': False}
+        return report_failure(args, str(e), E_HANDLER_FAILED)
+    finally:
+        import shutil
+        shutil.rmtree(output_dir, ignore_errors=True)
 
 
 def _print_stats(result: Dict):

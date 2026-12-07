@@ -201,23 +201,20 @@ class CDCAnalyzer:
 # ── CLI ───────────────────────────────────────────────────────────────
 
 def run_cdc(args):
-    """CDC 分析 CLI"""
-    import tempfile, os, json, sys
-    from navisv import DesignDriver
+    """CDC 分析 CLI（P1-1：统一 driver 构造 + envelope 输出）。"""
+    import tempfile
+    import os
+    from cli import _resolve_design_input, build_design_driver, format_cli_json, report_failure
+    from navisv.contracts import E_TOOL_UNAVAILABLE, E_HANDLER_FAILED
 
-    errors = []
     slang_bin = os.environ.get('NAVISV_SLANG_BIN', '~/my_dv_proj/slang/slang')
     if not os.path.exists(os.path.expanduser(slang_bin)):
-        errors.append(f'slang not found at {slang_bin}')
-    if errors:
-        for e in errors:
-            print(f'错误: {e}', file=sys.stderr)
-        return {'success': False}
+        return report_failure(args, f'slang not found at {slang_bin}', E_TOOL_UNAVAILABLE)
 
     output_dir = tempfile.mkdtemp(prefix='navisv_cdc_')
     try:
-        dd = DesignDriver([args.file], output_dir=output_dir,
-                         include_dirs=args.include or [], cache=True)
+        files, filelist = _resolve_design_input(args)
+        dd = build_design_driver(args, files, filelist=filelist, output_dir=output_dir)
         dd.build()
         dg = dd.design_graph
 
@@ -232,21 +229,25 @@ def run_cdc(args):
         analyzer = CDCAnalyzer(dg, module_prefix=module_prefix)
         report = analyzer.analyze()
 
+        data = _cdc_to_dict(report)
         fmt = getattr(args, 'format', 'text') or 'text'
         limit = getattr(args, 'limit', 50) or 50
 
-        if fmt == 'text':
+        if getattr(args, 'json', False):
+            print(format_cli_json(args, data))
+        elif fmt == 'text':
             _print_cdc_text(report, limit)
         elif fmt == 'json':
-            print(json.dumps(_cdc_to_dict(report), indent=2, ensure_ascii=False))
+            print(format_cli_json(args, data))
         else:
             print(f'不支持的格式: {fmt}', file=sys.stderr)
 
-        return {'success': True}
+        return {'success': True, 'report': data}
     except Exception as e:
-        print(f'错误: {e}', file=sys.stderr)
-        import traceback; traceback.print_exc()
-        return {'success': False}
+        return report_failure(args, str(e), E_HANDLER_FAILED)
+    finally:
+        import shutil
+        shutil.rmtree(output_dir, ignore_errors=True)
 
 
 def _print_cdc_text(report: CDCReport, limit: int = 50):

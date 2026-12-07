@@ -5,6 +5,8 @@ Layer 3: 封装 MultiDiGraph,提供查询接口
 """
 
 import copy
+import os
+import re
 import warnings
 import networkx as nx
 from typing import List, Dict, Any, Optional, Set, Tuple
@@ -981,12 +983,20 @@ class DesignGraph:
         }
 
     def _parse_fan_item(self, item: str) -> Tuple[str, str]:
-        """解析 fan-in/fan-out 输出的一行: 'path  location'"""
+        """解析 fan-in/fan-out 输出的一行: 'path  location'。
+
+        P2-3：slang-netlist 的 location 是相对调用 cwd 的路径；统一成绝对路径，
+        使同一设计从不同目录查询时得到相同 location。
+        """
         parts = item.strip().split()
         if len(parts) >= 2:
-            # 最后两部分是 path 和 location
             path = parts[0]
             loc = parts[1]
+            match = re.match(r'^(.+):(\d+):(\d+)$', loc)
+            if match:
+                file_part, line, column = match.groups()
+                if os.path.exists(file_part):
+                    loc = f'{os.path.realpath(file_part)}:{line}:{column}'
             return path, loc
         return item.strip(), ''
 

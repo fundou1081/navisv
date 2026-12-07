@@ -100,3 +100,21 @@
 > `tests/test_first_use.py`（7 项机械回归），并修正 `install_dependencies.sh` 的
 > `--prefix` 环境变量指向。全量测试由 **811 → 818 passed**；上文 811 为 C0–C8
 > 交付当时的验收快照，保留不改。
+
+> **后续补记（2026-12-07，真实语料复测）**：以第三方 `ai4chipc/gpgpum`（commit
+> `ca3817b`）作为检查材料，生成 config package 后 40 个编译单元被 slang 完整
+> elaborate 通过。`navisv` 15 条命令中 12 条返回合法 envelope，但发现 6 项问题：
+> P1-1 `cdc`/`clock-stats` 在 filelist 下裸 traceback；P1-2 `ast` 缓存命中后丢失
+> AST 文件路径；P1-3 跨模块同名信号误归属（最小复现中 `top.u_b.q` 的时钟被报成
+> `top.u_a.clk` 且漏报 `top.u_a.q`）；P2-1 缓存命中仍重建图且日志口径不符；
+> P2-2 `check` 只用 lint-only 且未声明；P2-3 location 路径基准不稳定。
+> 证据、复现命令与修复建议见 `docs/REAL_CORPUS_GPGPUM_2026-12-07.md`；
+> 可重复检查入口为 `scripts/check_real_corpus.py`。**本轮只记录，未修复、未提交、未推送。**
+
+> **后续补记（2026-12-07，plantree 修复轮）**：上述 6 项问题已按 `plantree.md`
+> R1–R6 逐项修复：P1-3 作用域/归一化消歧、P1-1 统一 driver 与 envelope、
+> P1-2 ast 缓存路径与 `-o`、P2-1 缓存图恢复与日志口径、P2-2 check lint-only 声明、
+> P2-3 location 绝对路径；R4 期间另发现并修复 filelist 模式缓存串设计（不同设计
+> 共享 key）。新增 14 项回归测试，全量 **818 → 832 passed**；`check_all.py` /
+> `check_completion.py` rc=0；`scripts/check_real_corpus.py --repo ../gpgpum --all
+> --expect-fixed` rc=0（已知问题 0、新增违规 0）。本轮同样**未 commit / 未 push**。

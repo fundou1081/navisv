@@ -43,6 +43,7 @@ class ASTAnalyzer:
         self._source_files = {f: f for f in (source_files or [])}
         self._signal_conditions: Dict[str, List[Dict[str, Any]]] = {}
         self._timing_ctx: Dict[str, Any] = {}
+        self._normalized_index: Optional[Dict[str, List[str]]] = None
 
     def analyze(self):
         """执行 AST 条件分析"""
@@ -62,6 +63,18 @@ class ASTAnalyzer:
         except (IOError, IndexError):
             pass
         return ''
+
+    def _stable_source_path(self, raw: str) -> str:
+        """把 slang 输出的相对路径稳定为绝对路径（与调用 cwd 无关）。"""
+        if not raw:
+            return ''
+        if os.path.isabs(raw):
+            return os.path.realpath(raw)
+        for source in self._source_files:
+            if source.endswith('/' + raw) or (
+                    os.path.basename(source) == os.path.basename(raw)):
+                return os.path.realpath(source)
+        return os.path.realpath(raw)
 
     def _analyze_ast_conditions(self):
         """
@@ -423,7 +436,7 @@ class ASTAnalyzer:
             if isinstance(expr, dict) and expr.get('kind') in ('BinaryOp', 'UnaryOp'):
                 # 从源码提取完整条件表达式
                 location = {
-                    'file': expr.get('source_file_start', ''),
+                    'file': self._stable_source_path(expr.get('source_file_start', '')),
                     'line': expr.get('source_line_start', 0),
                     'column': expr.get('source_column_start', 0),
                 }
@@ -439,7 +452,7 @@ class ASTAnalyzer:
 
             # 提取位置信息
             location = {
-                'file': cond_op.get('source_file_start', ''),
+                'file': self._stable_source_path(cond_op.get('source_file_start', '')),
                 'line': cond_op.get('source_line_start', 0),
                 'column': cond_op.get('source_column_start', 0),
             }
@@ -729,12 +742,89 @@ class ASTAnalyzer:
                     return constant
         return ''
 
+    # ── 作用域感知的路径解析（真实语料 P1-3）────────────────────────
+    def _scope_parts(self) -> List[str]:
+        """当前模块/实例路径的分段（去掉 $root 与连续重复段）。"""
+        path = getattr(self, '_current_module_path', None) or ''
+        parts = path.split('.') if path else []
+        if parts and parts[0] == '$root':
+            parts = parts[1:]
+        dedup: List[str] = []
+        for part in parts:
+            if not dedup or dedup[-1] != part:
+                dedup.append(part)
+        return dedup
+
+    def _scoped_candidates(self, name: str) -> List[str]:
+        """生成当前作用域内的候选路径，由具体到宽泛。
+
+        slang 的模块路径形如 ``top.u_b.sub_b``，而网表节点按实例命名
+        （``top.u_b.q``）。因此既要有完整模块路径候选，也要有去掉末尾模块名
+        的实例路径候选；后者才是跨模块同名信号消歧的关键。
+        """
+        parts = self._scope_parts()
+        if not parts:
+            return []
+        candidates = [
+            '.'.join(parts + [name]),
+            '.'.join(parts[:-1] + [name]) if len(parts) >= 2 else None,
+            '.'.join([parts[-2], name]) if len(parts) >= 2 else None,
+            f"{parts[-1]}.{name}",
+        ]
+        seen = set()
+        return [c for c in candidates if c and not (c in seen or seen.add(c))]
+
+    def _scope_instance_prefix(self) -> str:
+        """当前实例的网表命名前缀（如 top.u_b），用于补全新节点路径。"""
+        parts = self._scope_parts()
+        if not parts:
+            return ''
+        return '.'.join(parts[:-1]) if len(parts) >= 2 else parts[0]
+
+    def _path_exists(self, path: str) -> bool:
+        return path in self._node_attrs or bool(self.graph and self.graph.has_node(path))
+
+    @staticmethod
+    def _norm_scope_part(part: str) -> str:
+        """去掉 generate 下标：g_core[0] 与 AST 的 g_core 视为同一实例。"""
+        return part.split('[', 1)[0]
+
+    @classmethod
+    def _norm_path(cls, path: str) -> str:
+        return '.'.join(cls._norm_scope_part(p) for p in path.split('.'))
+
+    def _get_normalized_index(self) -> Dict[str, List[str]]:
+        """归一化路径索引（惰性构建）：AST 路径无 generate 下标，网表路径有。"""
+        if self._normalized_index is None:
+            nodes = set(self._node_attrs)
+            if self.graph:
+                nodes |= set(self.graph.nodes)
+            index: Dict[str, List[str]] = {}
+            for path in nodes:
+                index.setdefault(self._norm_path(path), []).append(path)
+            self._normalized_index = {key: sorted(value) for key, value in index.items()}
+        return self._normalized_index
+
+    def _disambiguate_by_scope(self, matches: List[str]) -> str:
+        """多候选时按当前作用域的实例段打分；不唯一则返回空串（unknown）。"""
+        scope = {self._norm_scope_part(p) for p in self._scope_parts()}
+        if not scope:
+            return ''
+        scored = []
+        for path in matches:
+            parts = {self._norm_scope_part(p) for p in path.split('.')[:-1]}
+            scored.append((len(scope & parts), path))
+        best = max(score for score, _ in scored)
+        winners = [path for score, path in scored if score == best]
+        return winners[0] if len(winners) == 1 else ''
+
     def _extract_expr_path(self, expr: Dict) -> str:
         """
-        从表达式中提取路径
+        从表达式中提取路径（作用域优先，歧义返回空串）
 
-        支持 NamedValue: symbol="id name"
-        匹配到 _node_attrs 中的路径
+        支持 NamedValue: symbol="id name"。
+        解析顺序：当前模块/实例作用域内的已知节点 → 唯一后缀匹配 → 裸名。
+        多个同名候选时不再静默取第一个（C2/C5 的 unknown 口径）。
         """
         if not isinstance(expr, dict):
             return ''
@@ -744,38 +834,32 @@ class ASTAnalyzer:
         if kind == 'NamedValue':
             sym = expr.get('symbol', '')
             if ' ' in sym:
-                sym_id, name = sym.split(' ', 1)
+                _sym_id, name = sym.split(' ', 1)
 
-                # 优先使用当前模块上下文来构建路径
-                if self._current_module_path:
-                    module_parts = self._current_module_path.split('.')
+                # 1) 当前作用域内的候选：精确命中，或按归一化路径
+                #    （AST 的 g_core 与网表的 g_core[0]）唯一命中。
+                for candidate in self._scoped_candidates(name):
+                    if self._path_exists(candidate):
+                        return candidate
+                    norm_matches = self._get_normalized_index().get(
+                        self._norm_path(candidate), [])
+                    if len(norm_matches) == 1:
+                        return norm_matches[0]
 
-                    if len(module_parts) == 3 and module_parts[1] == module_parts[2]:
-                        # $root.test_multi_clock_domain.test_multi_clock_domain 模式
-                        # 信号存储为 test_multi_clock_domain.<name>
-                        current_module_short = module_parts[-1]
-                        candidate = f"{current_module_short}.{name}"
-                        if candidate in self._node_attrs or self.graph.has_node(candidate):
-                            return candidate
-                    elif len(module_parts) >= 4:
-                        # $root.A.A.u_inst.B 或类似模式
-                        # 信号存储为 B.<name> (instance name 作为前缀)
-                        current_module_short = module_parts[-1]
-                        candidate = f"{current_module_short}.{name}"
-                        if candidate in self._node_attrs or self.graph.has_node(candidate):
-                            return candidate
-                        # 也检查完整路径的情况
-                        current_module_path = f"{module_parts[-2]}.{current_module_short}"
-                        candidate = f"{current_module_path}.{name}"
-                        if candidate in self._node_attrs or self.graph.has_node(candidate):
-                            return candidate
+                # 2) 后缀匹配：唯一候选才可用；多候选说明作用域信息不足
+                matches = [p for p in self._node_attrs if p == name or p.endswith(f'.{name}')]
+                if self.graph:
+                    matches.extend(n for n in self.graph.nodes
+                                   if n == name or n.endswith(f'.{name}'))
+                matches = sorted(set(matches))
+                if len(matches) == 1:
+                    return matches[0]
+                if len(matches) > 1:
+                    # 生成块实例名（g_core[0]/g_l1i/u_l1i）可用于消歧；
+                    # 归一化下标后按作用域段交集打分。
+                    return self._disambiguate_by_scope(matches)
 
-                # Fallback: 遍历 _node_attrs,匹配 name
-                for node_path in self._node_attrs:
-                    if node_path.endswith(f'.{name}'):
-                        return node_path
-
-                # 如果找不到精确匹配,返回 name (可能只是模块内信号)
+                # 3) 没有已知节点：返回裸名，由调用方按需补作用域前缀
                 return name
             return sym
 
@@ -883,13 +967,12 @@ class ASTAnalyzer:
             left = expr.get('left', {})
             target_path = self._extract_expr_path(left)
 
-            # 添加模块前缀(如果 _current_module_path 可用)
-            if self._current_module_path and target_path:
-                module_parts = self._current_module_path.split('.')
-                if len(module_parts) == 3 and module_parts[1] == module_parts[2]:
-                    current_module_short = module_parts[-1]
-                    if not target_path.startswith(current_module_short + '.'):
-                        target_path = f"{current_module_short}.{target_path}"
+            # 裸名目标补当前实例前缀；_extract_expr_path 已优先返回图中存在的
+            # 完整路径，这里只处理尚未建图的新节点（P1-3）。
+            if target_path and '.' not in target_path:
+                prefix = self._scope_instance_prefix()
+                if prefix:
+                    target_path = f"{prefix}.{target_path}"
 
             # 提取位置信息
             location = {
@@ -922,14 +1005,7 @@ class ASTAnalyzer:
             # 如果 target_path 不在 _node_attrs 中(中间变量如 selector_out),
             # 添加为节点并建立 _signal_conditions 条目
             if target_path and target_path not in self._signal_conditions:
-                # 添加模块前缀(如果需要)
-                if self._current_module_path and not any(target_path.startswith(p) for p in ['test_', 'u_']):
-                    module_parts = self._current_module_path.split('.')
-                    if len(module_parts) == 3 and module_parts[1] == module_parts[2]:
-                        current_module_short = module_parts[-1]
-                        if not target_path.startswith(current_module_short + '.'):
-                            target_path = f"{current_module_short}.{target_path}"
-                
+                # 作用域前缀已在上方统一处理，此处不再重复拼接
                 # 如果仍然不在 _node_attrs 中,添加为组合逻辑节点
                 if target_path not in self._node_attrs:
                     self._node_attrs[target_path] = NodeAttr(

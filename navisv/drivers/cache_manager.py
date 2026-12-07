@@ -149,6 +149,33 @@ class CacheManager:
             for header in headers:
                 cls._hash_path_content(h, header)
 
+    @staticmethod
+    def _hash_filelist(h, filelist: Optional[str]) -> None:
+        """filelist 本身就是编译输入：文本 + 其中列出的源文件字节都要进 key。
+
+        修复真实语料发现的严重串设计问题：filelist 模式下 files=[]，
+        旧 key 对所有设计都相同，会错误命中另一个设计的 DesignGraph。
+        """
+        if not filelist:
+            return
+        h.update(b'filelist:')
+        if not os.path.isfile(filelist):
+            h.update(b':missing')
+            return
+        h.update(b':content:')
+        with open(filelist, 'rb') as fh:
+            content = fh.read()
+        h.update(content)
+        h.update(b':end')
+        base = os.path.dirname(os.path.abspath(filelist))
+        for raw in content.decode('utf-8', errors='replace').splitlines():
+            entry = raw.strip()
+            if not entry or entry.startswith(('+', '-', '//', '#')):
+                continue
+            path = entry if os.path.isabs(entry) else os.path.join(base, entry)
+            if os.path.isfile(path):
+                CacheManager._hash_path_content(h, path)
+
     @classmethod
     def _compute_cache_key(
         cls,
@@ -157,13 +184,16 @@ class CacheManager:
         defines: Dict[str, str],
         params: Dict[str, str],
         single_unit: bool = False,
+        filelist: Optional[str] = None,
     ) -> str:
         """基于所有影响编译结果的**字节内容**的 hash（C6/P11）。"""
         h = hashlib.md5()
-        h.update(b'navisv-cache-v2:')
+        # v3：加入 filelist 内容与解析算法版本；代码变更后旧图不再复用。
+        h.update(b'navisv-cache-v3:')
         for f in sorted(files):
             cls._hash_path_content(h, f)
         cls._hash_include_dirs(h, list(include_dirs or []))
+        cls._hash_filelist(h, filelist)
         for k, v in sorted((defines or {}).items()):
             h.update(f"define:{k}={v}".encode())
         for k, v in sorted((params or {}).items()):
@@ -177,7 +207,8 @@ class CacheManager:
     @classmethod
     def get(cls, files: List[str], include_dirs: List[str],
             defines: Dict[str, str], params: Dict[str, str],
-            single_unit: bool = False) -> Optional[CacheEntry]:
+            single_unit: bool = False,
+            filelist: Optional[str] = None) -> Optional[CacheEntry]:
         """
         查找缓存条目
 
@@ -185,7 +216,8 @@ class CacheManager:
             CacheEntry 如果缓存命中且源文件内容一致
             None 如果缓存未命中或源文件内容变化
         """
-        cache_key = cls._compute_cache_key(files, include_dirs, defines, params, single_unit)
+        cache_key = cls._compute_cache_key(
+            files, include_dirs, defines, params, single_unit, filelist)
         source_key = cls._compute_source_key(files)
 
         conn = cls._get_db()
@@ -228,11 +260,13 @@ class CacheManager:
             defines: Dict[str, str], params: Dict[str, str],
             ast_json: str, netlist_json: str,
             graph_data: bytes, created_at: float,
-            single_unit: bool = False) -> str:
+            single_unit: bool = False,
+            filelist: Optional[str] = None) -> str:
         """
         保存缓存条目
         """
-        cache_key = cls._compute_cache_key(files, include_dirs, defines, params, single_unit)
+        cache_key = cls._compute_cache_key(
+            files, include_dirs, defines, params, single_unit, filelist)
         source_key = cls._compute_source_key(files)
 
         # C6/F6: 仅记录元数据供人工排查，不参与命中判定

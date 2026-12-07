@@ -177,6 +177,7 @@ class DesignDriver:
             defines=self.defines,
             params=self.params,
             single_unit=self.single_unit,
+            filelist=self.filelist,
         )
         if not entry:
             return False
@@ -190,7 +191,7 @@ class DesignDriver:
         self.output_dir = cache_json_dir
         self._cache_key = entry.cache_key
 
-        # 尝试加载完整 pickle（跳过 slang/netlist + 解析 + 图构建）
+        # 尝试加载 pickle：slang/netlist driver + 已构建的 DesignGraph
         pickle_path = os.path.join(cache_json_dir, 'design_driver.pkl')
         if os.path.exists(pickle_path):
             try:
@@ -200,9 +201,29 @@ class DesignDriver:
                 if os.path.exists(npkl):
                     with open(npkl, 'rb') as f:
                         self._netlist_driver = pickle.load(f)
+                graph_restored = False
+                graph_pkl = os.path.join(cache_json_dir, 'design_graph.pkl')
+                if os.path.exists(graph_pkl):
+                    try:
+                        with open(graph_pkl, 'rb') as f:
+                            self._design_graph = pickle.load(f)
+                        graph_restored = True
+                    except Exception as exc:
+                        print(f'[cache] 图恢复失败: {exc}, 将重建图', file=sys.stderr)
                 self._parse_jsons()
-                self._build_graph()
-                print(f'[cache HIT] 直接加载 DesignGraph (跳过 slang+解析+图构建, key={entry.cache_key[:8]}...)', file=sys.stderr)
+                if graph_restored:
+                    # 只重建轻量分析器；昂贵的 graph_builder._add_edges 不再执行。
+                    self._build_constraint_graph()
+                    self._build_covergroup_analyzer()
+                    self._build_sva_parser()
+                    self._build_call_graph()
+                    self._build_uvm_tb()
+                else:
+                    self._build_graph()
+                mode = ('直接加载 DesignGraph（跳过 slang/netlist/图构建）'
+                        if graph_restored else '跳过 slang/netlist（重建图）')
+                print(f'[cache HIT] {mode}, key={entry.cache_key[:8]}...)',
+                      file=sys.stderr)
                 return True
             except Exception as e:
                 print(f'[cache] pickle 恢复失败: {e}, 尝试 JSON 恢复', file=sys.stderr)
@@ -233,6 +254,10 @@ class DesignDriver:
                     pickle.dump(self._slang_driver, f)
                 with open(netlist_pkl, 'wb') as f:
                     pickle.dump(self._netlist_driver, f)
+                # 缓存已构建的图，命中时无需再跑 221s 级 _add_edges
+                graph_pkl = os.path.join(cache_json_dir, 'design_graph.pkl')
+                with open(graph_pkl, 'wb') as f:
+                    pickle.dump(self._design_graph, f)
                 pickle_ok = True
             except Exception as e:
                 print(f'[cache] pickle 保存失败: {e}', file=sys.stderr)
@@ -248,6 +273,7 @@ class DesignDriver:
                 graph_data=pickle.dumps(self._slang_driver) if pickle_ok else b'',
                 created_at=time.time(),
                 single_unit=self.single_unit,
+                filelist=self.filelist,
             )
 
             saved = 'pickle+JSON' if pickle_ok else 'JSON only'
