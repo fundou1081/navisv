@@ -108,3 +108,8 @@
 独立审查产物见 `docs/INDEPENDENT_REVIEW_2026-12-07.md`，完成判定见
 `docs/COMPLETION_RECORD_2026-12-07.md` 与 `scripts/check_completion.py`。
 第 4 节「真实语料」仍是唯一未闭环项，明确标记 `real-corpus: unverified`。
+
+**发布状态（2026-12-07 补记）**：C0–C8 已分 3 个 commit 推送到 `origin/main`
+（`3449e18` / `8789a93` / `b690362`，范围 `2b2ab4c..b690362`）。第 3 节 P20
+对「FIX_PLAN 仍写未 commit/push」的批评记录的是评审当时的事实，已在
+`docs/FIX_PLAN_2026-12-04.md` 抬头与本文件 C6 阶段更正为历史快照。

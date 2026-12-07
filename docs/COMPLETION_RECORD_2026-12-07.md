@@ -72,6 +72,15 @@
 
 ## 发布状态
 
-- **未 commit / 未 push**：C0–C8 全部改动仍在工作区（16 个 modified + 多个新增文件）。
-- 已推送的仅为 F0–F4（`950535f..7ccac01`）与 README 同步 `2b2ab4c`；
-  本记录不暗示 C0–C8 已发布。
+- **已提交并已推送（2026-12-07）**：C0–C8 全部改动分 3 个 commit 推送到
+  `origin/main`，范围 `2b2ab4c..b690362`：
+  - `3449e18` feat(contract)：契约化实现（envelope / 四态 / 确定性 / 分层 / 只读安全）
+  - `8789a93` docs(contract)：评审、修复计划、证据台账与完成存档
+  - `b690362` test+ci(contract)：机械门禁、CI 与 811 项回归测试
+- 远程 `refs/heads/main` = `b69036210083a5356dbe0a56ba29ce3627f4b22c`，与本地
+  HEAD 一致；push 事件已触发 `contract-gate` workflow（run `47729739417`）。
+- 历史快照：本记录最初撰写时为「未 commit / 未 push」，当时已推送的仅为
+  F0–F4（`950535f..7ccac01`）与 README 同步 `2b2ab4c`；该状态已被本次推送取代，
+  计划各阶段记录中残留的「未 commit / 未 push」同理均为当时的执行快照。
+- 仍与发布状态无关地保持开放：真实语料与跨工具链确定性维持 `unverified`；
+  7 条 GitHub issue 仍为本地草稿，未创建真实 issue。
