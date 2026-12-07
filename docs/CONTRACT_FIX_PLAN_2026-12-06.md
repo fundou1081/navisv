@@ -229,4 +229,6 @@
 
 推送前验收：全量 `811 passed`，`check_all.py` / `check_completion.py` rc=0，
 `git diff --check` 干净。此处保留各阶段原句，不篡改执行记录（C6/P16 约定）。
+主体推送后另有「发布状态同步」与「CI 环境无关性修复」两类 commit，不改变功能内容，
+完整范围以 `git log 2b2ab4c..origin/main` 为准（CI 首轮失败与修复见完成记录）。
 仍然开放：真实语料与跨工具链确定性 `unverified`、7 条 issue 仅为本地草稿。

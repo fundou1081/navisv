@@ -37,6 +37,13 @@
 - `python scripts/check_completion.py`：rc=0（独立审查存档落盘后复验）。
 - CI：`.github/workflows/contract-gate.yml`，`gates` job 无需 slang；
   `full-tests` job 仅在 slang/netlist 二进制可用时执行，否则显式 warning。
+- **CI 首轮如实记录**：run `47729739417` 的机械门禁（含 mutation 必须变红、完成契约）
+  全部通过，但「契约单测」失败 1 项：`--json tools` 在**无 slang** 的 runner 上按 C1
+  失败语义返回 `ok=false / rc=1`，而 `test_contract_c8.py` 硬断言 rc=0（本机装有
+  slang 因此本地全绿）。已把该测试改为断言「stdout 是合法 envelope 且 rc 与 ok 一致」，
+  并用 `NAVISV_SLANG_BIN=/nonexistent/slang`、
+  `NAVISV_NETLIST_BIN=/nonexistent/slang-netlist` 本地模拟复验：C7+C8 **26 passed**，
+  全量仍 811 passed。`full-tests` job 仍按设计跳过并标 `unverified`。
 
 ## 证据台账
 
@@ -72,13 +79,16 @@
 
 ## 发布状态
 
-- **已提交并已推送（2026-12-07）**：C0–C8 全部改动分 3 个 commit 推送到
-  `origin/main`，范围 `2b2ab4c..b690362`：
+- **已提交并已推送（2026-12-07）**：C0–C8 全部改动已推送到 `origin/main`。
+  主体交付为 3 个 commit，范围 `2b2ab4c..b690362`：
   - `3449e18` feat(contract)：契约化实现（envelope / 四态 / 确定性 / 分层 / 只读安全）
   - `8789a93` docs(contract)：评审、修复计划、证据台账与完成存档
   - `b690362` test+ci(contract)：机械门禁、CI 与 811 项回归测试
-- 远程 `refs/heads/main` = `b69036210083a5356dbe0a56ba29ce3627f4b22c`，与本地
-  HEAD 一致；push 事件已触发 `contract-gate` workflow（run `47729739417`）。
+- 远程 `refs/heads/main` 与本地 HEAD 一致；最终 HEAD 与完整提交列表以
+  `git ls-remote origin refs/heads/main` / `git log 2b2ab4c..origin/main` 为准。
+  首次 push 已触发 `contract-gate` workflow（run `47729739417`）。
+- 主体推送之后的 commit 仅用于**发布状态同步**与 **CI 环境无关性修复**，不改变
+  C0–C8 的功能与测试数量；此处不逐条复写 hash，避免状态文档随每次 push 再次失真。
 - 历史快照：本记录最初撰写时为「未 commit / 未 push」，当时已推送的仅为
   F0–F4（`950535f..7ccac01`）与 README 同步 `2b2ab4c`；该状态已被本次推送取代，
   计划各阶段记录中残留的「未 commit / 未 push」同理均为当时的执行快照。

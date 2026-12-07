@@ -96,11 +96,18 @@ class TestReviewRemediation:
     def test_tools_and_cache_json_are_envelopes(self):
         for argv in (('--json', 'tools'), ('--json', 'cache', 'info')):
             proc = _run(*argv)
-            assert proc.returncode == 0, proc.stderr
+            # 无 slang 的 runner 上 `tools` 会按契约返回 ok=false / rc=1；
+            # 这里锁住的是「stdout 永远是 envelope 且 rc 与 ok 一致」，
+            # 而不是本机是否装了工具链（C1 失败语义）。
             payload = json.loads(proc.stdout)
             assert payload['schema_version'] == '1.0'
-            assert payload['ok'] is True
+            assert payload['ok'] is (proc.returncode == 0)
             assert payload['op'] in ('tools', 'cache')
+            if not payload['ok']:
+                assert payload['errors'] and payload['status'] == 'error'
+            if payload['op'] == 'cache':
+                # cache info 是纯本地只读操作，不应依赖外部工具链
+                assert payload['ok'] is True, payload
 
     def test_rc_mapping_has_no_handwritten_return_one(self):
         import inspect
