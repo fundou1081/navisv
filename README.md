@@ -4,7 +4,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/downloads/)
-[![Tests](https://img.shields.io/badge/tests-832%20passed-brightgreen.svg)](#测试状态)
+[![Tests](https://img.shields.io/badge/tests-843%20passed-brightgreen.svg)](#测试状态)
 
 navisv 将 RTL 设计转化为结构化查询，让 AI Agent 能够直接回答：
 - 这个信号从哪来？到哪去？
@@ -1246,7 +1246,7 @@ slang / slang-netlist
 
 ## 测试状态
 
-全量：**832 passed**（`python3 -m pytest -q`，2026-12）。
+全量：**843 passed**（`python3 -m pytest -q`，2026-12）。
 
 | 模块 | 测试文件 | 数量 |
 |------|---------|------|
@@ -1270,6 +1270,7 @@ slang / slang-netlist
 | 命令分层 / 独立审查 / 完成契约 | `test_contract_c8` | 14 |
 | 首次安装流程 / 命令入口 / 安装脚本契约 | `test_first_use` | 7 |
 | 真实语料回归 / P1–P2 契约修复 | `test_real_corpus_regression`, `test_contract_cdc_clock`, `test_ast_cache`, `test_cache_filelist_key`, `test_check_mode`, `test_location_stability` | 14 |
+| A1 契约收口 / 输出契约 / 无假成功 | `test_eco_contract`, `test_output_contract`, `test_no_false_success` | 11 |
 
 > 修复历史见 [docs/FIX_PLAN_2026-12-04.md](docs/FIX_PLAN_2026-12-04.md)（F0–F4 执行记录）。
 
@@ -1317,7 +1318,7 @@ navisv/
 └── tests/
     ├── sv/                         # 测试用 SV 文件
     ├── fixtures/                   # 合成 RTL fixture（elk_counter / test_sva 等）
-    └── test_*.py                   # 832 个测试（见「测试状态」）
+    └── test_*.py                   # 843 个测试（见「测试状态」）
 ```
 
 ## 环境要求

@@ -100,6 +100,12 @@
     envelope 现在通过 `scope.check_mode='lint-only'` / `scope.elaborated=false` 明示（P2-2）。
 22. **location 路径基准（已修复）**：AST 条件与 netlist fan-in/out 的源码位置统一转绝对路径，
     同一设计从不同 cwd 查询得到相同 location（P2-3）。
+23. **`--json` 与 `--format` 的优先级（A1.2 已修复）**：顶层 `--json` 是输出契约开关，恒优先于
+    `--format dot/mermaid/all`；后者只影响 `-o` 落地文件的格式，不能让裸图文本污染 stdout。
+    `_write_output()` 在 `--json` 且无 `-o` 时显式拒绝。`eco` 已接入统一 envelope / rc / `-o` / `--dry-run`（A1.1）。
+24. **无 slang 环境的测试行为（A1.4 已修复）**：`test_navisv.py`、`test_single_unit.py` 整模块跳过，
+    `test_elk_viewer.py` 在 `_build_html()` 内跳过；无 slang 时 224 passed / 308 skipped / 0 失败。
+    其余 13 个文件的 `DesignDriver` 引用在 mock 或纯逻辑分支，未加守卫以免误伤纯逻辑测试。
 
 ## 4. 变更规则
 

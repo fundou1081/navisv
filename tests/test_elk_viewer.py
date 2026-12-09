@@ -16,9 +16,17 @@ import pytest
 NAVISV_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 COUNTER_SV = os.path.join(NAVISV_ROOT, 'tests', 'fixtures', 'elk_counter.sv')
 
+if NAVISV_ROOT not in sys.path:
+    sys.path.insert(0, NAVISV_ROOT)
+from navisv.config import SLANG_BIN, NETLIST_BIN
+
+HAS_TOOLS = os.path.isfile(SLANG_BIN) and os.path.isfile(NETLIST_BIN)
+
 
 def _build_html(tmp_path, view='dataflow', **kwargs):
     """调用 ElkExporter.export_html 返回 HTML 字符串"""
+    if not HAS_TOOLS:
+        pytest.skip('slang / slang-netlist 二进制不可用')
     import glob, shutil
     from navisv.drivers.design_driver import DesignDriver
     from navisv.parsers.ast_parser import ASTParser

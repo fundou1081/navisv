@@ -938,6 +938,13 @@ def main():
             result = run_risk(args)
         elif args.command == 'capabilities':
             result = run_capabilities(args)
+        else:
+            # A1.3：已注册但无分发分支必须显式失败，不能静默 rc=0。
+            return _early_failure(
+                args,
+                f'command "{args.command}" has no dispatch handler',
+                E_INVALID_REQUEST,
+            )
     except Exception as e:
         print(f"错误: {e}", file=sys.stderr)
         candidates = getattr(e, 'candidates', None)
@@ -1822,11 +1829,16 @@ def run_cg_quality(args):
 
 
 def _resolve_format(args):
-    """解析输出格式 (统一处理 --json 和 --format)"""
+    """解析输出格式（A1.2：--json 优先于 --format）。
+
+    顶层 --json 是输出契约开关：一旦给出，stdout 必须是单个合法 envelope。
+    --format dot/mermaid/all 只能影响 -o 落地的图文件格式，不能让裸图文本
+    污染 --json 的 stdout。
+    """
+    if getattr(args, 'json', False):
+        return 'json'
     if hasattr(args, 'format') and args.format:
         return args.format
-    if hasattr(args, 'json') and args.json:
-        return 'json'
     return 'text'
 
 
@@ -2115,12 +2127,19 @@ def _export_sva_align_mermaid(uncovered, suggestions):
 
 
 def _write_output(content, args, default_ext='.txt'):
-    """写输出到文件或标准输出（C5：防覆盖 + dry-run）。"""
+    """写输出到文件或标准输出（C5：防覆盖 + dry-run；A1.2：--json 不裸输出）。"""
     error = _output_path_error(args)
     if error:
         raise ValueError(error)
     if getattr(args, 'output', None):
         _write_text_safe(args.output, content, args, label='已保存到')
+    elif getattr(args, 'json', False):
+        # A1.2：图的文本形态不属于 envelope，不能污染 --json 的 stdout。
+        # 调用方应把结构化数据交给 format_cli_json；这里只保底拒绝。
+        raise ValueError(
+            '图形输出在 --json 模式下必须用 -o 指定文件；'
+            'stdout 仅输出 envelope'
+        )
     else:
         print(content)
 

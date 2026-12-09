@@ -1,9 +1,15 @@
-# plantree — gpgpum 真实语料问题修复计划树
+# plantree — navisv 计划树与进度追踪
 
-> 来源：`docs/REAL_CORPUS_GPGPUM_2026-12-07.md`（2026-12-07 实测）。
 > 本树同时承担**计划**与**进度追踪**：每推进一个节点就更新状态、验收命令与证据。
 > 状态：`[ ]` 未开始 · `[~]` 进行中 · `[x]` 已完成并通过验收 · `[!]` 阻塞。
 > 约定：所有节点只做本地修改与验证，**不自动 commit / push**。
+> 两部分：第一部分 R 树（gpgpum 真实语料修复，已完成）；第二部分 A 树（架构优化，2026-12-08 起）。
+
+---
+
+## 第一部分：gpgpum 真实语料问题修复（2026-12-07，已完成）
+
+> 来源：`docs/REAL_CORPUS_GPGPUM_2026-12-07.md`（2026-12-07 实测）。
 
 - [x] **R0 基线与证据固化**（前置，已完成）
   - [x] R0.1 语料：gpgpum `ca3817b`，40 个编译单元经 slang 完整 elaborate 0 error
@@ -60,11 +66,89 @@
   - [x] R7.2 `python3 scripts/check_real_corpus.py --repo ../gpgpum --all --expect-fixed` rc=0：
     7 条命令 envelope 合法、已知问题 0、新增违规 0（`trace` 业务结论为 `uncertain`，不编造路径，契约合法）
   - [x] R7.3 同步 README / CLAIMS / KNOWN_LIMITATIONS / COMPLETION_RECORD / 真实语料报告
-  - [x] R7.4 交还用户决定是否 commit / push（本轮不自动发布）
+  - [x] R7.4 提交并推送：commit `95ff7c6`（20 文件 / +1210 / -108），CI run `47852193972` success
   - 证据：见上述命令输出与 `docs/REAL_CORPUS_GPGPUM_2026-12-07.md` 修复状态章节
+
+---
+
+## 第二部分：架构优化（2026-12-08 起）
+
+> 来源：`docs/ARCHITECTURE_REVIEW_2026-12-07.md`（三路只读勘察 + 实测核验，265 行）。
+> 推荐顺序：**A1 契约收口 → A2 数据结构热路径 → A3 依赖反转治理 → A4 大拆分（暂缓）**。
+> 每阶段单独提交、单独验收；沿用四件套：
+>
+> ```bash
+> python3 -m pytest -q
+> python3 scripts/check_all.py
+> python3 scripts/check_completion.py
+> python3 scripts/check_real_corpus.py --repo ../gpgpum --all --expect-fixed
+> ```
+
+- [x] **A0 决策与基线**（前置）
+  - [x] A0.1 评审报告定稿：`docs/ARCHITECTURE_REVIEW_2026-12-07.md`（未改代码）
+  - [x] A0.2 用户确认"先做 A1"：按 A1 → A2 → A3 → A4（暂缓）推进
+  - [x] A0.3 基线：832 passed；门禁 rc=0；gpgpum 冷启动 ~148s / 命中 2.25s；`_add_edges` 约 16.75 亿次比较
+
+- [x] **A1 阶段 1：契约收口**（已完成并验收）
+  - [x] A1.1（O1）`eco` 接入 `format_cli_json` / `report_failure` / `exit_code_for`，支持 `-o` / `--dry-run`；
+    `ImpactReport` / `CDCImpactReport` 增加 `_impact_to_dict` / `_cdc_delta_to_dict` 收进 envelope.result；
+    文本报告改 `_format_*` 返回纯字符串；两个 mode 统一建图 + 临时目录清理；
+    证据：`tests/test_eco_contract.py` 3 项——参数缺失 stdout 为 envelope（rc=1/ok=false）、成功路径 envelope、`-o` + dry-run
+  - [x] A1.2（O2）`_resolve_format()` 改为 `--json` 优先于 `--format`；`_write_output()` 在 `--json` 下拒绝裸图输出；
+    `check_command_surface.py` 新增 raw-print 黑名单（dot/mermaid 序列化调用）与两个函数体机械检查；
+    证据：`tests/test_output_contract.py` 4 项——dot/mermaid/all × `--json` 均为单 envelope 零裸图；无 `--json` 时文本图仍正常
+  - [x] A1.3（O3）`main()` 分发加 `else` → `E_INVALID_REQUEST` rc=1；
+    `make_envelope()` 对 `result=None` 判 `ok=False`（保留 list/dict 空结果为成功，避免误伤）；
+    证据：`tests/test_no_false_success.py` 4 项——None 失败、空 list/dict 成功、显式 ok 不覆盖、注册表 drift rc=1
+  - [x] A1.4（O4）精确加 skip 守卫：无 slang 环境实测 22 failed / 282 errors 集中在 3 个文件——
+    `test_elk_viewer.py`（`_build_html` 内 skip）、`test_navisv.py` 与 `test_single_unit.py`（module-level skipif）；
+    其余 13 个文件的 `DesignDriver` 引用在 mock/纯逻辑分支，未加守卫以免误伤；
+    证据：无 slang 模拟下 224 passed / 308 skipped / **0 失败**（原 22 failed + 282 errors）
+  - 验收：全量 **843 passed**（832 + 11 新增）；`check_all.py` / `check_completion.py` rc=0；
+    `check_real_corpus.py --repo ../gpgpum --all --expect-fixed` rc=0（已知问题 0、新增违规 0）；`git diff --check` 干净
+
+- [ ] **A2 阶段 2：数据结构与热路径**（低风险、极高收益）
+  - [ ] A2.1（O5）`_add_edges` 第一趟顺带建 `out_edges_by_id` 邻接索引，传播时 O(1) 取边；
+    证据：`graph_builder.py:898-913`，O(3·I·E)，实测约 16.75 亿次比较
+  - [ ] A2.2（O6）`_enrich_edges_with_conditions` 建 `by_dst` 索引，O(S·E) → O(S+E)；
+    证据：`graph_builder.py:1077-1091`
+  - [ ] A2.3（O7）`path_tracer.py:504-519` 改用 `self._graph.in_edges(signal, data=True)`，O(P·E) → O(P·deg)
+  - [ ] A2.4（O8）`design_graph.py:1007-1030` 惰性复用单个 `PathTracer`，避免每次深拷贝全部条件
+  - [ ] A2.5（O9）拆分 `_parse_jsons()`：命中缓存时只设路径，跳过重解析；保留 `_source_files` 给轻量分析器
+  - 验收：`check_graph_fingerprint.py` 图指纹不变；现有 trace/路径测试全绿；
+    gpgpum **冷启动**耗时数量级下降（目标分钟级 → 秒级），命中路径进一步下降
+
+- [ ] **A3 阶段 3：依赖反转治理**（中风险）
+  - [ ] A3.1（O10）抽出 `navisv/runtime.py`：`_resolve_design_input` / `build_design_driver` /
+    `format_cli_json` / `report_failure` 沉积到独立模块，cli 与 graph handler 都从它导入；
+    消除 graph → cli 与 graph → 包门面的反向边（`cdc_analyzer.py:207`、`clock_stats.py:78`、`eco_analyzer.py:346/372/409`）
+  - [ ] A3.2（O11）`eco` 一并迁到 runtime，与 `cdc`/`clock-stats` 共享 handler 模板（与 A1.1 协同）
+  - [ ] A3.3（O12）21 份建图模板收敛为统一 runner；**必须同步改** `check_command_surface.py:30` 的正则门禁与 tier 基线，
+    否则门禁失效；需显式拒绝"已注册无 handler"命令
+  - [ ] A3.4（O13）`CLOCK_EDGE_KINDS` / `RESET_EDGE_KINDS` 在 4 处时钟推断中真正使用
+    （`ast_analyzer.py:341-416`、`temporal_analyzer.py:289-304`、`cdc_analyzer.py:83-105`、`clock_stats.py:41-71`）
+  - 验收：`grep 'from cli import' navisv/graph/` 无结果；命令面门禁 + 分层校验 rc=0；全量四件套通过
+
+- [ ] **A4 阶段 4：大拆分**（高风险，默认暂缓）
+  - [ ] A4.1 `DesignGraph`（1277 行/49 方法）、`ASTAnalyzer`（1292 行/38 方法）、`cli.main()`（410 行）职责拆分
+  - [ ] A4.2 路径解析共享底层索引（后缀索引 / scope 打分器），**保留各入口策略外壳**，不合并返回契约
+  - [ ] A4.3 DOT 导出两份合一（`design_graph.py:1046-1194` 与 `graphviz_exporter.py:235-411`）
+  - 验收：暂不排期；须先完成 A1–A3 并用真实语料证明无回归，再决定是否启动
+
+### 明确不做（评审结论，写入计划防止回潮）
+
+1. 不把 risk / cdc / coverage 结果整体持久化缓存：key 不含分析器版本与参数，陈旧契约结论比慢更糟。
+2. 不先并行化 / 上原生扩展：先修邻接索引（差 5 个数量级），再评估原生方案。
+3. 不把 6+ 套信号路径解析入口合并成单一 `resolve_path()`：返回契约不同，合并会抹平 ambiguous/unknown 语义。
+
+---
 
 ## 更新日志
 
 - 2026-12-07 22:43：建树。R0 完成，R1–R7 待开始。
 - 2026-12-07 23:0x：R1–R6 全部修复并各自回归；R4 期间发现并修复 filelist 缓存串设计。
 - 2026-12-07 23:1x：R7 验收通过（832 passed、真实语料 `--expect-fixed` rc=0），状态同步完成。
+- 2026-12-08 09:1x：提交并推送 `95ff7c6`；完成架构评审报告；R 树标记为历史并补记推送状态；
+  新增 A 树（A0–A4 共 4 阶段 + 18 个动作节点），A0.2 优先顺序待用户决定。
+- 2026-12-09 11:5x：用户确认先做 A1。A1.1–A1.4 全部完成，新增 3 个测试文件（11 项）；
+  全量 843 passed；四件套验收通过。**未 commit / 未 push**，等待用户决定。

@@ -102,6 +102,10 @@ def make_envelope(
             ok = False
         elif isinstance(result, dict):
             ok = result.get('ok', result.get('success', True)) is not False
+        elif result is None:
+            # A1.3：handler 未返回业务数据（例如已注册但无分发分支）不能
+            # 被推导为成功；否则会产出 rc=0 的假成功 envelope。
+            ok = False
         else:
             ok = True
 

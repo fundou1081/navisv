@@ -16,6 +16,14 @@ from pathlib import Path
 import pytest
 
 from navisv import DesignDriver
+from navisv.config import SLANG_BIN, NETLIST_BIN
+
+# A1.4：本文件三个测试类全部依赖 slang 编译（API 建图 + CLI 调用）。
+pytestmark = pytest.mark.skipif(
+    not (os.path.isfile(SLANG_BIN) and os.path.isfile(NETLIST_BIN)),
+    reason='slang / slang-netlist 二进制不可用',
+)
+
 from navisv.drivers.cache_manager import CacheManager
 from navisv.drivers.netlist_driver import NetlistDriver
 from navisv.drivers.netlist_driver import NetlistDriverError

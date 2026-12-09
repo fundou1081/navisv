@@ -54,13 +54,45 @@ def main() -> int:
             f'cli.py must have exactly one json.dumps (format_cli_json), found {dumps}'
         )
 
-    # C8/F2: 防止「不经过 json.dumps 也能把原始内容打到 stdout」的旁路。
-    for raw in ('print(f.read())', 'print(dot)', 'print(mermaid)',
-                'print(mermaid_content)', 'print(dot_content)'):
+    # C8/F2 + A1.2: 防止「不经过 json.dumps 也能把原始内容打到 stdout」的旁路。
+    # A1.2 补入图文本形态：dot/mermaid/graph 的序列化结果不得绕过 envelope。
+    raw_bypasses = (
+        'print(f.read())', 'print(dot)', 'print(mermaid)',
+        'print(mermaid_content)', 'print(dot_content)',
+        'print(_export_temporal_dot(', 'print(_export_temporal_mermaid(',
+        'print(_export_sva_align_dot(', 'print(_export_sva_align_mermaid(',
+        'print(_write_output(', 'print(graph_text)', 'print(dot_text)',
+    )
+    for raw in raw_bypasses:
         if raw in cli_text:
             errors.append(
                 f'cli.py has a raw stdout bypass of the JSON envelope: {raw}'
             )
+
+    # A1.2: _resolve_format 必须让 --json 优先于 --format，
+    # 且 _write_output 必须在 --json 下拒绝裸输出。用函数体文本做机械检查。
+    def _func_body(name):
+        match = re.search(
+            rf'^def {name}\(', cli_text, re.MULTILINE)
+        if not match:
+            errors.append(f'cli.py missing function {name}()')
+            return ''
+        following = re.search(r'^def ', cli_text[match.end():], re.MULTILINE)
+        end = match.end() + (following.start() if following else len(cli_text))
+        return cli_text[match.start():end]
+
+    format_body = _func_body('_resolve_format')
+    if format_body:
+        json_at = format_body.find("getattr(args, 'json', False)")
+        fmt_at = format_body.find("args.format")
+        if json_at < 0:
+            errors.append('_resolve_format() has no --json priority guard')
+        elif fmt_at >= 0 and json_at > fmt_at:
+            errors.append('_resolve_format() lets --format override --json')
+
+    write_body = _func_body('_write_output')
+    if write_body and "getattr(args, 'json', False)" not in write_body:
+        errors.append('_write_output() has no --json stdout guard')
 
     contracts = CONTRACTS.read_text(encoding='utf-8')
     for token in ('SCHEMA_VERSION', 'ERROR_CODES', 'STATUSES', 'make_envelope'):

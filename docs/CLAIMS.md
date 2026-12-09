@@ -20,9 +20,9 @@
 
 | ID | 宣称（出处） | 证据等级 | 复现命令 | 状态 |
 |----|--------------|----------|----------|------|
-| C-01 | 全量测试 **832 passed**（README:7 badge、README 测试状态章节） | `fixture` | `python3 -m pytest -q` | ✅ verified 2026-12-07（本工作区，miniconda Python 3.11，全量 832 passed） |
-| C-02 | 测试状态表分模块数量合计 832（README 测试状态章节） | `fixture` | `python3 -m pytest -q --collect-only`（末行汇总） | ✅ verified（C5–C8 + 首次上手 59 项 + 真实语料回归 14 项已计入） |
-| C-03 | 项目结构注释「832 个测试」（README 项目结构章节） | `fixture` | 同 C-01 | ✅ verified（C6 修正原先残留的 759） |
+| C-01 | 全量测试 **843 passed**（README:7 badge、README 测试状态章节） | `fixture` | `python3 -m pytest -q` | ✅ verified 2026-12-09（本工作区，miniconda Python 3.11，全量 843 passed） |
+| C-02 | 测试状态表分模块数量合计 843（README 测试状态章节） | `fixture` | `python3 -m pytest -q --collect-only`（末行汇总） | ✅ verified（C5–C8 + 首次上手 59 项 + 真实语料回归 14 项 + A1 契约收口 11 项已计入） |
+| C-03 | 项目结构注释「843 个测试」（README 项目结构章节） | `fixture` | 同 C-01 | ✅ verified（C6 修正原先残留的 759） |
 | C-04 | 「9 大能力模块，覆盖 RTL 设计分析完整链路」（README:376） | `unverified` | 无：「能力模块」无机器可读定义，也无计数器 | ⚠️ 散文式宣称，不参与契约；如需保留请给出可枚举清单 |
 | C-05 | 命令面共 **30** 条命令（`capabilities --json`，基线文件） | `snapshot` | `python cli.py --json capabilities`（读 `result.commands` 长度）；`python scripts/check_command_surface.py` | ✅ verified 2026-12-07 |
 | C-06 | 「27 个含 `--filelist` 的子命令」（FIX_PLAN:240） | `unverified` | `python - <<'PY' ... PY`（需先定义统计口径） | ⚠️ 历史快照，未与 C5 后的命令面重新核对 |
@@ -45,6 +45,7 @@
 | C-23 | gpgpum 真实设计（40 个编译单元）可被 slang 完整 elaborate，且命令输出为合法 envelope | `runtime` | `python scripts/check_real_corpus.py --repo ../gpgpum --all --expect-fixed`（需在外部 clone gpgpum） | ✅ verified 2026-12-07：7 条命令全部合法 envelope、已知问题 0、新增违规 0；同轮发现的 6 项问题已修复，见 `docs/REAL_CORPUS_GPGPUM_2026-12-07.md`。语料不在发布物内，不得升级为 `real-corpus` 结论 |
 | C-24 | 缓存命中后免于图构建（README 项目结构「编译输入 hash 缓存」隐含） | `runtime` | `python -m pytest -q tests/test_cache_filelist_key.py`；`python scripts/check_real_corpus.py --repo ../gpgpum`（P2-1 探针） | ✅ verified 2026-12-07：命中时恢复 `design_graph.pkl` 并如实声明跳过图构建；gpgpum `cdc` 首次 148s、命中 2.25s |
 | C-25 | filelist 模式不同设计不会共享缓存条目 | `fixture` | `python -m pytest -q tests/test_cache_filelist_key.py` | ✅ verified 2026-12-07：修复前实测小设计命中 gpgpum 的 284 条寄存器；现在 key 纳入 filelist 文本 + 其中源文件字节，A/B 两个 filelist 的 key 分离 |
+| C-26 | `--json` 下 stdout 恒为单一 envelope（含 `--format dot/mermaid/all`、`eco` 失败路径） | `fixture` | `python -m pytest -q tests/test_output_contract.py tests/test_eco_contract.py tests/test_no_false_success.py` | ✅ verified 2026-12-09：修复前实测 `eco --json` 失败 stdout 0 字节、`--json --format dot` 裸图文本；现在 11 项回归覆盖三种图格式 + eco 成功/失败 + result=None 假成功 |
 
 ## 未覆盖的外部证据
 

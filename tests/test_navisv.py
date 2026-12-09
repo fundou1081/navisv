@@ -15,6 +15,13 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from navisv import DesignDriver
+from navisv.config import SLANG_BIN, NETLIST_BIN
+
+# A1.4：本文件所有测试都经 _test_paths fixture 编译 SV，工具缺失时整模块跳过。
+pytestmark = pytest.mark.skipif(
+    not (os.path.isfile(SLANG_BIN) and os.path.isfile(NETLIST_BIN)),
+    reason='slang / slang-netlist 二进制不可用',
+)
 
 # 测试设计文件路径
 # 这些常量由 _test_paths fixture 在运行时指向 conftest.py 创建的临时文件。

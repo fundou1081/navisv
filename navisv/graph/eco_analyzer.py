@@ -340,167 +340,244 @@ class CDCDeltaAnalyzer:
 
 # ── CLI ────────────────────────────────────────────────────────────────
 
+def _impact_to_dict(report: ImpactReport) -> Dict[str, Any]:
+    """A1.1：把影响报告转成可 JSON 化的业务数据（集合排序，C6）。"""
+    def node(n: ImpactNode) -> Dict[str, Any]:
+        return {
+            'node': n.node,
+            'level': n.level,
+            'via': n.via,
+            'kind': n.kind,
+            'cross_module': bool(n.cross_module),
+            'is_clock_domain_cross': bool(n.is_clock_domain_cross),
+            'affected_clocks': sorted(n.affected_clocks),
+        }
+
+    return {
+        'mode': 'impact',
+        'changes': [
+            {
+                'signal': c.signal,
+                'short_name': c.short_name,
+                'change_type': c.change_type,
+                'old_driver': c.old_driver,
+                'new_driver': c.new_driver,
+                'location': c.location,
+                'module': c.module,
+                'module_guessed': bool(c.module_guessed),
+            }
+            for c in report.changes
+        ],
+        'l1_nodes': [node(n) for n in report.l1_nodes],
+        'l2_nodes': [node(n) for n in report.l2_nodes],
+        'l3plus_nodes': [node(n) for n in report.l3plus_nodes],
+        'cross_module_nodes': [node(n) for n in report.cross_module_nodes],
+        'cdc_related': [node(n) for n in report.cdc_related],
+        'total_affected': report.total_affected,
+        'safe_paths': report.safe_paths,
+    }
+
+
+def _cdc_delta_to_dict(delta: CDCImpactReport) -> Dict[str, Any]:
+    """A1.1：把 CDC 对比结果转成可 JSON 化的业务数据。"""
+    def path(p: CDCPath) -> Dict[str, Any]:
+        return {
+            'src_reg': p.src_reg,
+            'dst_reg': p.dst_reg,
+            'src_clock': p.src_clock,
+            'dst_clock': p.dst_clock,
+            'intermediate': list(p.intermediate),
+            'path_depth': p.path_depth,
+            'edge_count': p.edge_count,
+        }
+
+    return {
+        'mode': 'cdc',
+        'before_paths': [path(p) for p in delta.before_paths],
+        'after_paths': [path(p) for p in delta.after_paths],
+        'added_paths': [path(p) for p in delta.added_paths],
+        'removed_paths': [path(p) for p in delta.removed_paths],
+        'unchanged_count': delta.unchanged_count,
+    }
+
+
 def run_eco(args):
-    """ECO 分析 CLI 入口"""
-    import sys, tempfile
-    from navisv import DesignDriver
+    """ECO 分析 CLI（A1.1：统一 envelope / rc / -o / --dry-run）。"""
+    from cli import (
+        _output_path_error, _resolve_design_input, _write_text_safe,
+        build_design_driver, format_cli_json, report_failure,
+    )
+    from navisv.contracts import E_HANDLER_FAILED, E_INVALID_REQUEST, E_TOOL_UNAVAILABLE
 
     slang_bin = os.environ.get('NAVISV_SLANG_BIN', '~/my_dv_proj/slang/slang')
     if not os.path.exists(os.path.expanduser(slang_bin)):
-        print(f'错误: slang not found', file=sys.stderr)
-        return {'success': False}
+        return report_failure(args, 'slang not found', E_TOOL_UNAVAILABLE)
 
     mode = getattr(args, 'mode', 'impact') or 'impact'
+    if mode not in ('impact', 'cdc'):
+        return report_failure(args, f'未知模式: {mode}', E_INVALID_REQUEST)
+
+    if mode == 'impact':
+        if not (getattr(args, 'diff', None)
+                or (getattr(args, 'before', None) and getattr(args, 'after', None))):
+            return report_failure(
+                args, '需要 --diff 或 --before+--after', E_INVALID_REQUEST)
+    elif not (getattr(args, 'before', None) and getattr(args, 'after', None)):
+        return report_failure(
+            args, 'CDC 模式需要 --before 和 --after', E_INVALID_REQUEST)
 
     try:
         if mode == 'impact':
-            return _run_impact_mode(args)
-        elif mode == 'cdc':
-            return _run_cdc_mode(args)
+            data, report = _run_impact_mode(args)
+            text = _format_impact_report(report)
         else:
-            print(f'未知模式: {mode}', file=sys.stderr)
-            return {'success': False}
+            data, delta = _run_cdc_mode(args)
+            text = _format_cdc_impact(delta)
     except Exception as e:
-        print(f'错误: {e}', file=sys.stderr)
-        import traceback; traceback.print_exc()
-        return {'success': False}
+        return report_failure(args, str(e), E_HANDLER_FAILED)
+
+    error = _output_path_error(args)
+    if error:
+        return report_failure(args, error, E_INVALID_REQUEST)
+
+    if getattr(args, 'output', None):
+        _write_text_safe(args.output, text, args, label='ECO 报告已保存')
+    elif not getattr(args, 'json', False):
+        print(text)
+
+    if getattr(args, 'json', False):
+        print(format_cli_json(args, data, scope={'eco_mode': mode}))
+    return {'success': True, 'report': data}
 
 
 def _run_impact_mode(args):
-    """影响分析模式"""
-    import sys, tempfile
-    from navisv import DesignDriver
+    """影响分析模式：返回 (data, report)，输出由 run_eco 统一处理。"""
+    from cli import _resolve_design_input, build_design_driver
 
     parser = DiffParser()
     if getattr(args, 'diff', None):
         changes = parser.parse_diff_file(args.diff)
-    elif getattr(args, 'before', None) and getattr(args, 'after', None):
-        changes = parser.parse_two_files(args.before, args.after)
     else:
-        print('错误: 需要 --diff 或 --before+--after', file=sys.stderr)
-        return {'success': False}
+        changes = parser.parse_two_files(args.before, args.after)
 
     if not changes:
-        print('未检测到信号改动')
-        return {'success': False}
-
-    print(f'\n检测到 {len(changes)} 个信号改动:')
-    for ch in changes[:10]:
-        print(f'  [{ch.change_type}] {ch.short_name}')
-    if len(changes) > 10:
-        print(f'  ... 还有 {len(changes)-10} 个')
+        raise ValueError('未检测到信号改动')
 
     output_dir = tempfile.mkdtemp(prefix='navisv_eco_')
-    dd = DesignDriver([args.file], output_dir=output_dir,
-                     include_dirs=args.include or [], cache=True)
-    dd.build()
+    try:
+        files, filelist = _resolve_design_input(args)
+        dd = build_design_driver(args, files, filelist=filelist, output_dir=output_dir)
+        dd.build()
 
-    max_depth = getattr(args, 'depth', 3) or 3
-    analyzer = ECOImpactAnalyzer(dd.design_graph)
-    report = analyzer.analyze(changes, max_depth=max_depth)
-
-    _print_impact_report(report)
-    return {'success': True}
+        max_depth = getattr(args, 'depth', 3) or 3
+        analyzer = ECOImpactAnalyzer(dd.design_graph)
+        report = analyzer.analyze(changes, max_depth=max_depth)
+        return _impact_to_dict(report), report
+    finally:
+        import shutil
+        shutil.rmtree(output_dir, ignore_errors=True)
 
 
 def _run_cdc_mode(args):
-    """CDC 对比模式"""
-    import sys, tempfile
-    from navisv import DesignDriver
-
-    if not (getattr(args, 'before', None) and getattr(args, 'after', None)):
-        print('错误: CDC 模式需要 --before 和 --after 两个文件', file=sys.stderr)
-        return {'success': False}
-
-    print(f'\nCDC 影响分析:')
-    print(f'  Before: {args.before}')
-    print(f'  After:  {args.after}')
+    """CDC 对比模式：返回 (data, delta)，输出由 run_eco 统一处理。"""
+    from cli import build_design_driver
 
     od1 = tempfile.mkdtemp(prefix='navisv_eco_before_')
-    dd1 = DesignDriver([args.before], output_dir=od1,
-                       include_dirs=args.include or [], cache=False)
-    dd1.build()
-
     od2 = tempfile.mkdtemp(prefix='navisv_eco_after_')
-    dd2 = DesignDriver([args.after], output_dir=od2,
-                       include_dirs=args.include or [], cache=False)
-    dd2.build()
+    try:
+        before_args = type('Args', (), {
+            'include': getattr(args, 'include', None),
+            'single_unit': getattr(args, 'single_unit', False),
+        })()
+        dd1 = build_design_driver(before_args, [args.before], output_dir=od1, cache=False)
+        dd1.build()
+        dd2 = build_design_driver(before_args, [args.after], output_dir=od2, cache=False)
+        dd2.build()
 
-    analyzer1 = CDCDeltaAnalyzer(dd1.design_graph)
-    analyzer2 = CDCDeltaAnalyzer(dd2.design_graph)
+        analyzer1 = CDCDeltaAnalyzer(dd1.design_graph)
+        analyzer2 = CDCDeltaAnalyzer(dd2.design_graph)
 
-    before_paths = analyzer1.analyze_before()
-    after_paths = analyzer2.analyze_before()
+        before_paths = analyzer1.analyze_before()
+        after_paths = analyzer2.analyze_before()
 
-    delta = analyzer1.compare(before_paths, after_paths)
-    _print_cdc_impact(delta)
-    return {'success': True}
+        delta = analyzer1.compare(before_paths, after_paths)
+        return _cdc_delta_to_dict(delta), delta
+    finally:
+        import shutil
+        shutil.rmtree(od1, ignore_errors=True)
+        shutil.rmtree(od2, ignore_errors=True)
 
 
-def _print_impact_report(report: ImpactReport):
-    print(f'\n{"="*70}')
-    print(f'ECO 影响分析报告')
-    print(f'{"="*70}')
-
-    s = len(report.l1_nodes), len(report.l2_nodes), len(report.l3plus_nodes)
-    print(f'  改动信号数: {len(report.changes)}')
-    print(f'  L1 直接影响: {len(report.l1_nodes)} 个节点')
-    print(f'  L2 间接影响: {len(report.l2_nodes)} 个节点')
-    print(f'  L3+ 深层影响: {len(report.l3plus_nodes)} 个节点')
-    print(f'  跨模块影响: {len(report.cross_module_nodes)} 个节点')
-    print(f'  CDC 相关: {len(report.cdc_related)} 个节点')
-    print(f'  总受影响: {report.total_affected} 个节点')
+def _format_impact_report(report: ImpactReport) -> str:
+    """A1.1：文本报告生成纯字符串（不直接 print），供 -o / 文本模式共用。"""
+    lines = []
+    lines.append(f'\n{"=" * 70}')
+    lines.append('ECO 影响分析报告')
+    lines.append(f'{"=" * 70}')
+    lines.append(f'  改动信号数: {len(report.changes)}')
+    lines.append(f'  L1 直接影响: {len(report.l1_nodes)} 个节点')
+    lines.append(f'  L2 间接影响: {len(report.l2_nodes)} 个节点')
+    lines.append(f'  L3+ 深层影响: {len(report.l3plus_nodes)} 个节点')
+    lines.append(f'  跨模块影响: {len(report.cross_module_nodes)} 个节点')
+    lines.append(f'  CDC 相关: {len(report.cdc_related)} 个节点')
+    lines.append(f'  总受影响: {report.total_affected} 个节点')
 
     if report.l1_nodes:
-        print(f'\nL1 直接下游:')
+        lines.append('\nL1 直接下游:')
         for n in report.l1_nodes[:10]:
             short = n.node.split('.')[-1][:25]
             via = n.via.split('.')[-1][:20] if n.via else '-'
             cross = ' [X]' if n.cross_module else ''
-            print(f'    {short:<25} via {via:<20}{cross}')
+            lines.append(f'    {short:<25} via {via:<20}{cross}')
 
     if report.l2_nodes:
-        print(f'\nL2 间接下游:')
+        lines.append('\nL2 间接下游:')
         for n in report.l2_nodes[:10]:
             short = n.node.split('.')[-1][:25]
             via = n.via.split('.')[-1][:20] if n.via else '-'
-            print(f'    {short:<25} via {via}')
+            lines.append(f'    {short:<25} via {via}')
 
     if report.cross_module_nodes:
-        print(f'\n跨模块影响:')
+        lines.append('\n跨模块影响:')
         for n in report.cross_module_nodes[:10]:
-            print(f'    {n.node.split(".")[-1]}')
+            lines.append(f'    {n.node.split(".")[-1]}')
 
     if report.cdc_related:
-        print(f'\nCDC 相关影响:')
+        lines.append('\nCDC 相关影响:')
         for n in report.cdc_related[:10]:
             clocks = ', '.join(c.split('.')[-1] for c in n.affected_clocks[:2])
-            print(f'    {n.node.split(".")[-1]} (clocks: {clocks})')
+            lines.append(f'    {n.node.split(".")[-1]} (clocks: {clocks})')
+
+    return '\n'.join(lines)
 
 
-def _print_cdc_impact(delta: CDCImpactReport):
-    print(f'\n{"="*70}')
-    print(f'CDC 影响报告')
-    print(f'{"="*70}')
-    print(f'  改动前 CDC 路径: {len(delta.before_paths)}')
-    print(f'  改动后 CDC 路径: {len(delta.after_paths)}')
-    print(f'  新增 CDC: {len(delta.added_paths)}')
-    print(f'  移除 CDC: {len(delta.removed_paths)}')
-    print(f'  不变: {delta.unchanged_count}')
+def _format_cdc_impact(delta: CDCImpactReport) -> str:
+    """A1.1：CDC 对比文本生成纯字符串（不直接 print）。"""
+    lines = []
+    lines.append(f'\n{"=" * 70}')
+    lines.append('CDC 影响报告')
+    lines.append(f'{"=" * 70}')
+    lines.append(f'  改动前 CDC 路径: {len(delta.before_paths)}')
+    lines.append(f'  改动后 CDC 路径: {len(delta.after_paths)}')
+    lines.append(f'  新增 CDC: {len(delta.added_paths)}')
+    lines.append(f'  移除 CDC: {len(delta.removed_paths)}')
+    lines.append(f'  不变: {delta.unchanged_count}')
 
     if delta.added_paths:
-        print(f'\n新增 CDC 路径 ({len(delta.added_paths)} 条):')
+        lines.append(f'\n新增 CDC 路径 ({len(delta.added_paths)} 条):')
         for p in delta.added_paths[:10]:
             src = p.src_reg.split('.')[-1][:20]
             dst = p.dst_reg.split('.')[-1][:20]
             src_c = p.src_clock.split('.')[-1][:12]
             dst_c = p.dst_clock.split('.')[-1][:12]
-            print(f'    {src}({src_c}) -> {dst}({dst_c})')
+            lines.append(f'    {src}({src_c}) -> {dst}({dst_c})')
 
     if delta.removed_paths:
-        print(f'\n移除 CDC 路径 ({len(delta.removed_paths)} 条):')
+        lines.append(f'\n移除 CDC 路径 ({len(delta.removed_paths)} 条):')
         for p in delta.removed_paths[:5]:
-            print(f'    {p.src_reg.split(".")[-1]} -> {p.dst_reg.split(".")[-1]}')
+            lines.append(f'    {p.src_reg.split(".")[-1]} -> {p.dst_reg.split(".")[-1]}')
 
     if not delta.added_paths and not delta.removed_paths:
-        print('\n  CDC 路径无变化')
+        lines.append('\n  CDC 路径无变化')
+
+    return '\n'.join(lines)
