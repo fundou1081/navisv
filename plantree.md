@@ -129,16 +129,24 @@
     `netlist.json` 两次 hash 不同（外部工具非确定），故 A2 不以「跨进程指纹完全相同」为验收口径；
     语义等价由固定夹具的目标测试 + 机械门禁保证，详见 `docs/KNOWN_LIMITATIONS.md` 第 25 条。
 
-- [ ] **A3 阶段 3：依赖反转治理**（中风险）
-  - [ ] A3.1（O10）抽出 `navisv/runtime.py`：`_resolve_design_input` / `build_design_driver` /
-    `format_cli_json` / `report_failure` 沉积到独立模块，cli 与 graph handler 都从它导入；
-    消除 graph → cli 与 graph → 包门面的反向边（`cdc_analyzer.py:207`、`clock_stats.py:78`、`eco_analyzer.py:346/372/409`）
-  - [ ] A3.2（O11）`eco` 一并迁到 runtime，与 `cdc`/`clock-stats` 共享 handler 模板（与 A1.1 协同）
-  - [ ] A3.3（O12）21 份建图模板收敛为统一 runner；**必须同步改** `check_command_surface.py:30` 的正则门禁与 tier 基线，
-    否则门禁失效；需显式拒绝"已注册无 handler"命令
-  - [ ] A3.4（O13）`CLOCK_EDGE_KINDS` / `RESET_EDGE_KINDS` 在 4 处时钟推断中真正使用
-    （`ast_analyzer.py:341-416`、`temporal_analyzer.py:289-304`、`cdc_analyzer.py:83-105`、`clock_stats.py:41-71`）
-  - 验收：`grep 'from cli import' navisv/graph/` 无结果；命令面门禁 + 分层校验 rc=0；全量四件套通过
+- [x] **A3 阶段 3：依赖反转治理**（已完成并验收）
+  - [x] A3.1（O10）`navisv/runtime.py` 成为 CLI 公共服务唯一实现：envelope 序列化、失败报告、
+    设计输入二选一、driver 构造与输出文件安全写入；`cli.py` 只做再导出，graph handler 从 runtime 导入。
+    证据：`test_a31_*`（再导出同一对象、`grep` 无反向边、三个 handler 均从 runtime 导入）
+  - [x] A3.2（O11）`cdc` / `clock-stats` / `eco` 三个 graph handler 共享 `runtime.design_session()`；
+    eco 的两个内部建图模式（impact / cdc-diff）也改为同一 runner，A1 的 envelope / `-o` / `--dry-run` 未回退。
+    证据：`test_contract_cdc_clock.py` + `test_eco_contract.py` + 门禁中 `design_session(` 探针
+  - [x] A3.3（O12）CLI 的 21 份 `tempfile.mkdtemp` 建图模板全部收敛到 `runtime.design_session()`
+    （含 coverage 的 argparse 位置参数修正回调、elk 的 `cache=False` / 预校验输入）；
+    同步升级 `check_command_surface.py`：序列化唯一出口从 cli 移到 runtime、断言 `>=21` 个 runner 调用点、
+    禁止硬编码临时目录，并保留 A1.3「已注册无 handler → rc=1」显式拒绝。
+    命令集合与 tier 基线未变（30 条），无需改基线即可通过门禁。
+  - [x] A3.4（O13）四处时钟推断改用 `CLOCK_EDGE_KINDS` / `RESET_EDGE_KINDS` / `TIMING_EDGE_KINDS`：
+    `ast_analyzer` / `temporal_analyzer` / `cdc_analyzer` / `clock_stats`；未知 edge 仍按历史归入 clock，
+    避免改变旧 AST 推断结果。证据：`test_a34_*` + 门禁静态探针禁止硬编码字面量
+  - 验收：全量 **855 passed**（849 + 6 新增）；`grep 'from cli import' navisv/graph/` 无结果；
+    `check_command_surface.py` / `check_all.py` / `check_completion.py` / `check_graph_fingerprint.py` rc=0；
+    gpgpum `--expect-fixed` rc=0（7 条命令 envelope 合法、新增违规 0）；`git diff --check` 干净。
 
 - [ ] **A4 阶段 4：大拆分**（高风险，默认暂缓）
   - [ ] A4.1 `DesignGraph`（1277 行/49 方法）、`ASTAnalyzer`（1292 行/38 方法）、`cli.main()`（410 行）职责拆分
@@ -166,4 +174,7 @@
 - 2026-12-09 12:0x：用户指令「先 commit 再 A2」。A2.1–A2.5 全部完成，新增 `test_a2_hotpath.py`（6 项）；
   全量 849 passed；四件套 + `check_graph_fingerprint.py` + 真实语料 `--expect-fixed` 均 rc=0。
   期间确认 slang-netlist 产物跨进程非确定，已写入 KNOWN_LIMITATIONS 第 25 条并调整指纹验收口径。
-  **A2 未 commit / 未 push**，等待用户决定。
+  **A2 未 commit / 未 push**，等待用户决定。当日 13:0x 按用户指令提交 A2：`73058b1`（未推送）。
+- 2026-12-09 13:1x：继续 A3。A3.1–A3.4 全部完成：runtime 分层、三 handler 与 21 份模板统一
+  `design_session`、边类型常量口径；新增 `test_a3_runtime.py`（6 项）；全量 855 passed，
+  四件套 + 命令面门禁 + 真实语料均 rc=0。**A3 未 commit / 未 push**，等待用户决定。

@@ -178,8 +178,12 @@ class TestFailureSemantics:
 class TestCommandSurfaceRatchet:
     def test_single_json_serializer(self):
         source = CLI.read_text(encoding='utf-8')
-        assert source.count('json.dumps(') == 1
-        assert 'def format_cli_json' in source
+        runtime = CLI.parent / 'navisv' / 'runtime.py'
+        runtime_source = runtime.read_text(encoding='utf-8')
+        assert runtime_source.count('json.dumps(') == 1
+        assert 'def format_cli_json' in runtime_source
+        assert source.count('json.dumps(') == 0
+        assert 'from navisv.runtime import' in source
 
     def test_gate_passes(self):
         proc = subprocess.run(

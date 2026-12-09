@@ -13,6 +13,8 @@ TemporalAnalyzer - 信号时序关系分析
 from typing import Dict, List, Any, Optional, Set, Tuple
 from dataclasses import dataclass, field
 
+from navisv.contracts import RESET_EDGE_KINDS, TIMING_EDGE_KINDS
+
 
 @dataclass
 class TemporalRelation:
@@ -288,10 +290,10 @@ class TemporalAnalyzer:
 
     def _infer_clock_domain(self, signal: str) -> str:
         """从边推断信号的时钟域"""
-        # 找 PosEdge/NegEdge 边
+        # A3.4: 时钟/复位边类型统一取 contracts 常量。
         for src, dst, data in self.graph.in_edges(signal, data=True):
             edge_kind = data.get('edge_kind', '')
-            if edge_kind in ('PosEdge', 'NegEdge'):
+            if edge_kind in TIMING_EDGE_KINDS:
                 return src
 
         # 找驱动信号的时钟
@@ -314,7 +316,7 @@ class TemporalAnalyzer:
             if 'rst' in condition.lower() or 'reset' in condition.lower():
                 return condition
             edge_kind = data.get('edge_kind', '')
-            if edge_kind == 'NegEdge' and 'rst' in src.lower():
+            if edge_kind in RESET_EDGE_KINDS and 'rst' in src.lower():
                 return src
         return ''
 

@@ -11,6 +11,14 @@ import os
 import json
 from typing import Dict, List, Any, Optional, Tuple, Set
 
+from navisv.contracts import (
+    CLOCK_EDGE_KINDS, RESET_EDGE_KINDS, TIMING_EDGE_KINDS,
+)
+
+# A3.4: 生成 AST 条件数据时也复用同一口径，避免值字面量与集合漂移。
+_CLOCK_EDGE = next(iter(CLOCK_EDGE_KINDS))
+_RESET_EDGE = next(iter(RESET_EDGE_KINDS))
+
 
 class NodeAttr:
     """简单节点属性对象 (替代动态 type(), 支持 pickle)"""
@@ -250,7 +258,7 @@ class ASTAnalyzer:
         """检查 Timed 节点内是否有 sync reset (if (!rst_n) 在 always 块内)
 
         Returns:
-            [{'signal': path, 'edge': 'NegEdge', 'kind': 'sync'}] or None
+            [{'signal': path, 'edge': _RESET_EDGE, 'kind': 'sync'}] or None
         """
         if not timed_node:
             return None
@@ -285,7 +293,7 @@ class ASTAnalyzer:
                                 if operand_path and 'rst' in operand_path.lower():
                                     return [{
                                         'signal': operand_path,
-                                        'edge': 'NegEdge',
+                                        'edge': _RESET_EDGE,
                                         'kind': 'sync'
                                     }]
 
@@ -321,7 +329,7 @@ class ASTAnalyzer:
                             if operand_path and 'rst' in operand_path.lower():
                                 return [{
                                     'signal': operand_path,
-                                    'edge': 'NegEdge',
+                                    'edge': _RESET_EDGE,
                                     'kind': 'sync'
                                 }]
 
@@ -387,16 +395,18 @@ class ASTAnalyzer:
             if not isinstance(event, dict):
                 continue
             if event.get('kind') == 'SignalEvent':
-                edge = event.get('edge', 'PosEdge')
+                edge = event.get('edge', _CLOCK_EDGE)
                 expr = event.get('expr', {})
                 signal_path = self._extract_expr_path(expr)
 
-                if edge == 'NegEdge':
+                # A3.4: 边类型口径以 contracts 常量为准；未知 edge 仍沿用历史行为
+                # （归到 clock），避免改变旧 AST 输入的推断结果。
+                if edge in RESET_EDGE_KINDS:
                     reset_events.append({
                         'signal': signal_path,
                         'edge': edge
                     })
-                else:  # PosEdge
+                elif edge in CLOCK_EDGE_KINDS or edge not in TIMING_EDGE_KINDS:
                     clock_events.append({
                         'signal': signal_path,
                         'edge': edge

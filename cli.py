@@ -25,47 +25,33 @@ navisv CLI - SystemVerilog 语义导航工具
 import argparse
 import json
 import sys
-import tempfile
 import os
-import shutil
 
-from navisv import DesignDriver
 from navisv.config import check_tools
 from navisv.contracts import (
     E_HANDLER_FAILED, E_INVALID_REQUEST, E_TOOL_UNAVAILABLE,
     E_UNSUPPORTED_OP, ERROR_CODES, SCHEMA_VERSION, STATUSES,
-    STATUS_ERROR, exit_code_for, make_envelope,
+    STATUS_ERROR, exit_code_for,
 )
 from navisv.graph.signal_errors import (
     SignalNotFoundError, AmbiguousSignalError, SignalAnalysisUnavailableError,
 )
 from navisv.command_tiers import TIERS, load_tiers, tier_for
+# A3.1: 运行时基础设施的唯一实现在 navisv.runtime；cli 只做再导出，
+# 使 graph handler 不必反向依赖 cli（见 check_command_surface.py 门禁）。
+from navisv.runtime import (
+    _json_default, _output_path_error, _resolve_design_input, _write_text_safe,
+    build_design_driver, cli_envelope, design_session, format_cli_json,
+    report_failure,
+)
 
 
-def cli_envelope(args, result=None, **kwargs):
-    """把命令参数与业务数据包装成统一 envelope (C0)。"""
-    return make_envelope(getattr(args, 'command', 'unknown'), result, **kwargs)
-
-
-def _json_default(value):
-    """C6: 集合/无序容器不允许被 str() 悄悄泄进 JSON（顺序随 hash seed 变）。"""
-    if isinstance(value, (set, frozenset)):
-        raise TypeError(
-            'unordered collection reached JSON output; sort it explicitly: '
-            f'{type(value).__name__}'
-        )
-    return str(value)
-
-
-def format_cli_json(args, result=None, **kwargs):
-    """--json 的唯一序列化出口；所有命令共用（C6 起拒绝无序容器）。"""
-    return json.dumps(
-        cli_envelope(args, result, **kwargs),
-        indent=2,
-        ensure_ascii=False,
-        sort_keys=True,
-        default=_json_default,
-    )
+def _coverage_normalize(args, files, filelist):
+    """A3.3：coverage 的 argparse 位置参数歧义修正，交给统一 runner 回调。"""
+    if not args.signal and not filelist and len(files) > 1:
+        if not os.path.isfile(files[-1]):
+            args.signal = files.pop()
+    return files, filelist
 
 
 CAPABILITIES_BASELINE = os.path.join(
@@ -142,52 +128,6 @@ def run_capabilities(args):
     return {'success': True}
 
 
-def _output_path_error(args):
-    """C5：拒绝把输出写到输入源文件；扩展名白名单。返回错误文案或 None。"""
-    output = getattr(args, 'output', None)
-    if not output:
-        return None
-    if os.path.isdir(output):
-        return None
-    resolved = os.path.realpath(output)
-    inputs = list(getattr(args, 'file', None) or [])
-    filelist = getattr(args, 'filelist', None)
-    if filelist:
-        inputs.append(filelist)
-    for src in inputs:
-        if src and os.path.realpath(src) == resolved:
-            return f'输出路径不能覆盖输入源文件: {output}'
-    ext = os.path.splitext(output)[1].lower()
-    allowed = {'.json', '.dot', '.mmd', '.html', '.svg', '.png'}
-    if ext and ext not in allowed:
-        return f'不支持的输出扩展名: {ext} (允许: {", ".join(sorted(allowed))})'
-    return None
-
-
-def _write_text_safe(path, content, args, label='文件'):
-    """C5：统一写文件入口，支持 --dry-run；C8/F3 保持 --json stdout 纯净。"""
-    stream = sys.stderr if getattr(args, 'json', False) else sys.stdout
-    if getattr(args, 'dry_run', False):
-        print(f'[dry-run] 不写入 {path} ({len(content)} chars)', file=stream)
-        return
-    with open(path, 'w') as f:
-        f.write(content)
-    print(f'{label}: {path}', file=stream)
-
-
-def report_failure(args, message, error_code=E_HANDLER_FAILED,
-                   status=STATUS_ERROR):
-    """C1：统一失败报告——stderr 文本 + JSON envelope，返回业务失败值。"""
-    print(f"错误: {message}", file=sys.stderr)
-    if getattr(args, 'json', False):
-        print(format_cli_json(
-            args,
-            errors=[{'error_code': error_code, 'error': message}],
-            status=status,
-        ))
-    return {'success': False}
-
-
 def _early_failure(args, message, error_code):
     """C8/F9：前置校验也走唯一 rc 映射，不手写 return 1。"""
     return exit_code_for(cli_envelope(args, report_failure(args, message, error_code)))
@@ -198,18 +138,6 @@ def add_single_unit_option(p: argparse.ArgumentParser) -> None:
     p.add_argument(
         '--single-unit', action=argparse.BooleanOptionalAction, default=False,
         help='将所有设计文件视为同一编译单元 (跨文件宏/真实设计需要, 默认关闭)',
-    )
-
-
-def build_design_driver(args, files, filelist=None, **kwargs) -> DesignDriver:
-    """统一构造 DesignDriver，确保 single_unit / include / filelist 一致透传。"""
-    return DesignDriver(
-        files,
-        output_dir=kwargs.pop('output_dir'),
-        include_dirs=getattr(args, 'include', None) or [],
-        filelist=filelist,
-        single_unit=getattr(args, 'single_unit', False),
-        **kwargs,
     )
 
 
@@ -237,25 +165,6 @@ def resolve_cli_signal(dg, signal: str) -> str:
     if canonical != signal:
         print(f"提示: 信号 '{signal}' 解析为 '{canonical}'", file=sys.stderr)
     return canonical
-
-
-def _resolve_design_input(args):
-    """从 args 解析 (files, filelist) - 二选一
-
-    Returns:
-        (files: List[str], filelist: Optional[str])
-    Raises:
-        ValueError if both/neither provided
-    """
-    raw = getattr(args, 'file', None)
-    files = raw if isinstance(raw, list) else ([raw] if raw else [])
-    files = [f for f in files if f]
-    filelist = getattr(args, 'filelist', None)
-    if filelist and files:
-        raise ValueError("file 和 --filelist 不能同时使用 (二选一)")
-    if not filelist and not files:
-        raise ValueError("必须提供 file 或 --filelist")
-    return files, filelist
 
 
 def format_signal_info(info, verbose=False):
@@ -321,11 +230,7 @@ def run_info(args):
     if errors:
         return report_failure(args, '; '.join(errors), E_TOOL_UNAVAILABLE)
 
-    output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
-    try:
-        files, filelist = _resolve_design_input(args)
-        dd = build_design_driver(args, files, filelist=filelist, output_dir=output_dir)
-        dd.build()
+    with design_session(args, prefix='navisv_cli_') as dd:
         dg = dd.design_graph
 
         signal = resolve_cli_signal(dg, args.signal)
@@ -337,22 +242,13 @@ def run_info(args):
             format_signal_info(info)
 
         return {'success': True, 'info': info}
-    finally:
-        import shutil
-        shutil.rmtree(output_dir, ignore_errors=True)
-
-
 def run_registers(args):
     """报告所有寄存器"""
     errors = check_tools()
     if errors:
         return report_failure(args, '; '.join(errors), E_TOOL_UNAVAILABLE)
 
-    output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
-    try:
-        files, filelist = _resolve_design_input(args)
-        dd = build_design_driver(args, files, filelist=filelist, output_dir=output_dir)
-        dd.build()
+    with design_session(args, prefix='navisv_cli_') as dd:
         dg = dd.design_graph
 
         registers = []
@@ -384,22 +280,13 @@ def run_registers(args):
             print(f"\n  统计: async={async_cnt}, sync={sync_cnt}, no_reset={none_cnt}")
 
         return {'success': True, 'registers': registers}
-    finally:
-        import shutil
-        shutil.rmtree(output_dir, ignore_errors=True)
-
-
 def run_ast(args):
     """生成 AST JSON"""
     errors = check_tools()
     if errors:
         return report_failure(args, '; '.join(errors), E_TOOL_UNAVAILABLE)
 
-    output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
-    try:
-        files, filelist = _resolve_design_input(args)
-        dd = build_design_driver(args, files, filelist=filelist, output_dir=output_dir)
-        dd.build()
+    with design_session(args, prefix='navisv_cli_') as dd:
 
         # P1-2：缓存命中时 driver 会把 output_dir 指向缓存目录，原临时目录
         # 里没有 ast.json。必须从 driver 实际使用的目录读取。
@@ -425,13 +312,6 @@ def run_ast(args):
             print(f"大小: {len(raw)} bytes")
 
         return {'success': True, 'ast_json': ast_json, 'output': args.output}
-    finally:
-        # 只清理本命令的临时目录；缓存目录必须保留。
-        import shutil
-        shutil.rmtree(output_dir, ignore_errors=True)
-
-
-
 def run_check(args):
     """检查源码编译状态"""
     from navisv.drivers import SlangDriver
@@ -962,9 +842,7 @@ def main():
         if args.json:
             print(format_cli_json(args, errors=[error_payload], status=status))
         # C8/F9：异常路径也走唯一 rc 映射。
-        return exit_code_for(make_envelope(
-            args.command, errors=[error_payload], status=status,
-        ))
+        return exit_code_for(cli_envelope(args, errors=[error_payload], status=status))
 
     # C1：handler 返回值 -> envelope -> rc，唯一映射；例外清单当前为空。
     return exit_code_for(cli_envelope(args, result))
@@ -976,11 +854,7 @@ def run_trace(args):
     if errors:
         return report_failure(args, '; '.join(errors), E_TOOL_UNAVAILABLE)
 
-    output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
-    try:
-        files, filelist = _resolve_design_input(args)
-        dd = build_design_driver(args, files, filelist=filelist, output_dir=output_dir)
-        dd.build()
+    with design_session(args, prefix='navisv_cli_') as dd:
         dg = dd.design_graph
 
         src = resolve_cli_signal(dg, args.src)
@@ -1004,21 +878,13 @@ def run_trace(args):
                 print(f"  to: {args.dst}")
 
         return result
-    finally:
-        shutil.rmtree(output_dir, ignore_errors=True)
-
-
 def run_batch_trace(args):
     """批量路径追踪"""
     errors = check_tools()
     if errors:
         return report_failure(args, '; '.join(errors), E_TOOL_UNAVAILABLE)
 
-    output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
-    try:
-        files, filelist = _resolve_design_input(args)
-        dd = build_design_driver(args, files, filelist=filelist, output_dir=output_dir)
-        dd.build()
+    with design_session(args, prefix='navisv_cli_') as dd:
         dg = dd.design_graph
 
         # 解析路径对
@@ -1053,21 +919,13 @@ def run_batch_trace(args):
                     print(f"  {status} {src_short} → {dst_short}")
 
         return result
-    finally:
-        shutil.rmtree(output_dir, ignore_errors=True)
-
-
 def run_timing(args):
     """时序报告"""
     errors = check_tools()
     if errors:
         return report_failure(args, '; '.join(errors), E_TOOL_UNAVAILABLE)
 
-    output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
-    try:
-        files, filelist = _resolve_design_input(args)
-        dd = build_design_driver(args, files, filelist=filelist, output_dir=output_dir)
-        dd.build()
+    with design_session(args, prefix='navisv_cli_') as dd:
         dg = dd.design_graph
 
         report = dg.generate_timing_report(format=args.format or 'text')
@@ -1082,21 +940,13 @@ def run_timing(args):
                 print(report.get('report_text', ''))
 
         return report
-    finally:
-        shutil.rmtree(output_dir, ignore_errors=True)
-
-
 def run_fanout(args):
     """Fan-out 时序分析"""
     errors = check_tools()
     if errors:
         return report_failure(args, '; '.join(errors), E_TOOL_UNAVAILABLE)
 
-    output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
-    try:
-        files, filelist = _resolve_design_input(args)
-        dd = build_design_driver(args, files, filelist=filelist, output_dir=output_dir)
-        dd.build()
+    with design_session(args, prefix='navisv_cli_') as dd:
         dg = dd.design_graph
 
         signal = resolve_cli_signal(dg, args.signal)
@@ -1130,27 +980,13 @@ def run_fanout(args):
                     print(f"    ... 还有 {len(loads) - 10} 个")
 
         return {'success': True, 'loads': loads}
-    finally:
-        shutil.rmtree(output_dir, ignore_errors=True)
-
-
 def run_coverage(args):
     """条件覆盖率分析"""
     errors = check_tools()
     if errors:
         return report_failure(args, '; '.join(errors), E_TOOL_UNAVAILABLE)
 
-    output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
-    try:
-        files, filelist = _resolve_design_input(args)
-        # argparse 对 file(nargs='*') + signal(nargs='?') 会把所有位置参数
-        # 分配给 file，signal 永远为 None。把末尾的非文件参数还原为 signal；
-        # 多个真实文件仍走批量分析。
-        if not args.signal and not filelist and len(files) > 1:
-            if not os.path.isfile(files[-1]):
-                args.signal = files.pop()
-        dd = build_design_driver(args, files, filelist=filelist, output_dir=output_dir)
-        dd.build()
+    with design_session(args, prefix='navisv_cli_', normalize_files=_coverage_normalize) as dd:
         dg = dd.design_graph
 
         if args.signal:
@@ -1199,10 +1035,6 @@ def run_coverage(args):
                         print(f"    - {sig.split('.')[-1]}")
 
         return {'success': True}
-    finally:
-        shutil.rmtree(output_dir, ignore_errors=True)
-
-
 def run_dot(args):
     """DOT 导出(增强版:模块聚类 + CDC 高亮 + 图例)"""
     errors = check_tools()
@@ -1213,12 +1045,7 @@ def run_dot(args):
         dot_export_metadata, export_risk_dot,
     )
 
-    output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
-    try:
-        files, filelist = _resolve_design_input(args)
-        dd = build_design_driver(args, files, filelist=filelist,
-                                 output_dir=output_dir, cache=True)
-        dd.build()
+    with design_session(args, prefix='navisv_cli_', cache=True) as dd:
         dg = dd.design_graph
 
         # 从 --subgraph 提取 module_prefix
@@ -1274,10 +1101,6 @@ def run_dot(args):
                   f"{scope['coverage']['total_edges']}", file=sys.stderr)
 
         return {'success': True}
-    finally:
-        shutil.rmtree(output_dir, ignore_errors=True)
-
-
 def run_mermaid(args):
     """Mermaid 导出(增强版:模块分组 + CDC 高亮 + 图例注释)"""
     errors = check_tools()
@@ -1288,12 +1111,7 @@ def run_mermaid(args):
         dot_export_metadata, export_risk_mermaid,
     )
 
-    output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
-    try:
-        files, filelist = _resolve_design_input(args)
-        dd = build_design_driver(args, files, filelist=filelist,
-                                 output_dir=output_dir, cache=True)
-        dd.build()
+    with design_session(args, prefix='navisv_cli_', cache=True) as dd:
         dg = dd.design_graph
 
         module_prefix = args.subgraph if args.subgraph else ''
@@ -1340,10 +1158,6 @@ def run_mermaid(args):
                   file=sys.stderr)
 
         return {'success': True}
-    finally:
-        shutil.rmtree(output_dir, ignore_errors=True)
-
-
 def run_elk(args):
     """ELK layered 可视化 (HTML/SVG/PNG/JSON)
 
@@ -1374,16 +1188,11 @@ def run_elk(args):
     if not args.filelist and not files:
         return report_failure(args, '必须提供 file 或 --filelist')
 
-    output_dir = tempfile.mkdtemp(prefix='navisv_elk_')
-    try:
-        # cache=False: ELK 需要 GraphBuilder (dataflow graph), 不只是 DesignGraph (module hierarchy)
-        dd = build_design_driver(args, files, filelist=args.filelist,
-                                 output_dir=output_dir, cache=False)
-        dd.build()
-        ast = ASTParser(_glob.glob(f'{output_dir}/*ast*.json')[0]).parse()
-        nl = NetlistParser(_glob.glob(f'{output_dir}/*netlist*.json')[0]).parse()
+    with design_session(args, prefix='navisv_elk_', inputs=(files, args.filelist), cache=False) as dd:
+        ast = ASTParser(_glob.glob(f'{dd.output_dir}/*ast*.json')[0]).parse()
+        nl = NetlistParser(_glob.glob(f'{dd.output_dir}/*netlist*.json')[0]).parse()
         gb = GraphBuilder(
-            ast, nl, ast_json_path=f'{output_dir}/ast.json',
+            ast, nl, ast_json_path=f'{dd.output_dir}/ast.json',
             source_files=files,
             preserve_operators=args.preserve_operators,
         )
@@ -1499,21 +1308,13 @@ def run_elk(args):
             print(f'  orphan_nodes_removed: {props["orphan_nodes_removed"]}')
 
         return {'success': True}
-    finally:
-        shutil.rmtree(output_dir, ignore_errors=True)
-
-
 def run_fanin_cone(args):
     """Fan-in 锥分析"""
     errors = check_tools()
     if errors:
         return report_failure(args, '; '.join(errors), E_TOOL_UNAVAILABLE)
 
-    output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
-    try:
-        files, filelist = _resolve_design_input(args)
-        dd = build_design_driver(args, files, filelist=filelist, output_dir=output_dir)
-        dd.build()
+    with design_session(args, prefix='navisv_cli_') as dd:
         dg = dd.design_graph
 
         depth = args.depth or 3
@@ -1544,9 +1345,6 @@ def run_fanin_cone(args):
                 print(f"    ... 还有 {len(cone) - 20} 个")
 
         return {'success': True}
-    finally:
-        shutil.rmtree(output_dir, ignore_errors=True)
-
 # ========== 注册新命令到 main() ==========
 
 # 在 main() 函数的 subparsers 定义之后添加:
@@ -1554,11 +1352,7 @@ def run_fanin_cone(args):
 
 def run_constraints(args):
     """列出所有类和约束"""
-    output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
-    try:
-        files, filelist = _resolve_design_input(args)
-        dd = build_design_driver(args, files, filelist=filelist, output_dir=output_dir)
-        dd.build()
+    with design_session(args, prefix='navisv_cli_') as dd:
         cg = dd.constraint_graph
         if not cg:
             return report_failure(args, 'ConstraintGraph 未构建')
@@ -1615,17 +1409,9 @@ def run_constraints(args):
                                 print(f'        {line}')
 
         return {'success': True}
-    finally:
-        shutil.rmtree(output_dir, ignore_errors=True)
-
-
 def run_constraint_query(args):
     """Q1: 变量在哪些约束中 / Q2: 约束影响哪些变量 / Q3: 变量关系"""
-    output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
-    try:
-        files, filelist = _resolve_design_input(args)
-        dd = build_design_driver(args, files, filelist=filelist, output_dir=output_dir)
-        dd.build()
+    with design_session(args, prefix='navisv_cli_') as dd:
         cg = dd.constraint_graph
         if not cg:
             return report_failure(args, 'ConstraintGraph 未构建')
@@ -1687,17 +1473,9 @@ def run_constraint_query(args):
                     print(f'  无共享约束')
 
         return {'success': True}
-    finally:
-        shutil.rmtree(output_dir, ignore_errors=True)
-
-
 def run_cg_list(args):
     """列出所有 covergroup/coverpoint/bins"""
-    output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
-    try:
-        files, filelist = _resolve_design_input(args)
-        dd = build_design_driver(args, files, filelist=filelist, output_dir=output_dir)
-        dd.build()
+    with design_session(args, prefix='navisv_cli_') as dd:
         cg = dd.covergroups
         if not cg:
             return report_failure(args, 'CovergroupAnalyzer 未构建')
@@ -1738,17 +1516,9 @@ def run_cg_list(args):
                             print(f'      {b["name"]} [{b["kind"]}]')
 
         return {'success': True}
-    finally:
-        shutil.rmtree(output_dir, ignore_errors=True)
-
-
 def run_cg_check(args):
     """bin-constraint 一致性检查"""
-    output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
-    try:
-        files, filelist = _resolve_design_input(args)
-        dd = build_design_driver(args, files, filelist=filelist, output_dir=output_dir)
-        dd.build()
+    with design_session(args, prefix='navisv_cli_') as dd:
         cg = dd.covergroups
         if not cg:
             return report_failure(args, 'CovergroupAnalyzer 未构建')
@@ -1776,17 +1546,9 @@ def run_cg_check(args):
                     print(f'      forbidden: {ranges}')
 
         return {'success': True}
-    finally:
-        shutil.rmtree(output_dir, ignore_errors=True)
-
-
 def run_cg_quality(args):
     """coverage 质量评估"""
-    output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
-    try:
-        files, filelist = _resolve_design_input(args)
-        dd = build_design_driver(args, files, filelist=filelist, output_dir=output_dir)
-        dd.build()
+    with design_session(args, prefix='navisv_cli_') as dd:
         cg = dd.covergroups
         if not cg:
             return report_failure(args, 'CovergroupAnalyzer 未构建')
@@ -1824,10 +1586,6 @@ def run_cg_quality(args):
             return report_failure(args, '需要指定 cg 名称')
 
         return {'success': True}
-    finally:
-        shutil.rmtree(output_dir, ignore_errors=True)
-
-
 def _resolve_format(args):
     """解析输出格式（A1.2：--json 优先于 --format）。
 
@@ -2152,11 +1910,7 @@ def run_temporal(args):
     if errors:
         return report_failure(args, '; '.join(errors), E_TOOL_UNAVAILABLE)
 
-    output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
-    try:
-        files, filelist = _resolve_design_input(args)
-        dd = build_design_driver(args, files, filelist=filelist, output_dir=output_dir)
-        dd.build()
+    with design_session(args, prefix='navisv_cli_') as dd:
         dg = dd.design_graph
         ta = TemporalAnalyzer(dg)
         fmt = _resolve_format(args)
@@ -2316,10 +2070,6 @@ def run_temporal(args):
                     print(f"  {reg.split('.')[-1]:30s}  clock={clock:20s}  drivers={len(profile.drivers)}  loads={len(profile.loads)}")
 
         return {'success': True}
-    finally:
-        shutil.rmtree(output_dir, ignore_errors=True)
-
-
 def run_sva_align(args):
     """SVA 时序对齐检查"""
     from navisv.graph.temporal_analyzer import TemporalAnalyzer
@@ -2329,11 +2079,7 @@ def run_sva_align(args):
     if errors:
         return report_failure(args, '; '.join(errors), E_TOOL_UNAVAILABLE)
 
-    output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
-    try:
-        files, filelist = _resolve_design_input(args)
-        dd = build_design_driver(args, files, filelist=filelist, output_dir=output_dir)
-        dd.build()
+    with design_session(args, prefix='navisv_cli_') as dd:
         dg = dd.design_graph
 
         sva_parser = None
@@ -2398,12 +2144,6 @@ def run_sva_align(args):
                 print(f"  {s['property_template']}")
 
         return {'success': True}
-    finally:
-        shutil.rmtree(output_dir, ignore_errors=True)
-
-
-
-
 def run_verify_map(args):
     """模块验证覆盖率地图"""
     from navisv.graph.verify_mapper import VerifyMapper, export_verify_json, export_verify_dot, export_verify_mermaid
@@ -2413,11 +2153,7 @@ def run_verify_map(args):
     if errors:
         return report_failure(args, '; '.join(errors), E_TOOL_UNAVAILABLE)
 
-    output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
-    try:
-        files, filelist = _resolve_design_input(args)
-        dd = build_design_driver(args, files, filelist=filelist, output_dir=output_dir)
-        dd.build()
+    with design_session(args, prefix='navisv_cli_') as dd:
         dg = dd.design_graph
 
         # 加载 SVA
@@ -2517,11 +2253,6 @@ def run_verify_map(args):
                     print(f"  {cg['name']:30s}  cp={cg.get('coverpoint_count', 0)}  cx={cg.get('cross_count', 0)}")
 
         return {'success': True}
-    finally:
-        shutil.rmtree(output_dir, ignore_errors=True)
-
-
-
 def run_risk(args):
     """信号风险/复杂度分析"""
     from navisv.graph.risk_analyzer import (
@@ -2533,11 +2264,7 @@ def run_risk(args):
     if errors:
         return report_failure(args, '; '.join(errors), E_TOOL_UNAVAILABLE)
 
-    output_dir = tempfile.mkdtemp(prefix='navisv_cli_')
-    try:
-        files, filelist = _resolve_design_input(args)
-        dd = build_design_driver(args, files, filelist=filelist, output_dir=output_dir)
-        dd.build()
+    with design_session(args, prefix='navisv_cli_') as dd:
         dg = dd.design_graph
 
         # F3: 不自动推断模块前缀；省略 --module 时统计整张图，
@@ -2628,9 +2355,5 @@ def run_risk(args):
                 print(f"  {label:20s} {t_low:>12} {t_mid:>12} {t_high:>12}")
 
         return {'success': True}
-    finally:
-        shutil.rmtree(output_dir, ignore_errors=True)
-
-
 if __name__ == "__main__":
     sys.exit(main())

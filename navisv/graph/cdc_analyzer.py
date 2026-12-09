@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from collections import deque
 import networkx as nx
 
+from navisv.contracts import CLOCK_EDGE_KINDS, TIMING_EDGE_KINDS
+
 
 @dataclass
 class CDCPath:
@@ -95,7 +97,7 @@ class CDCAnalyzer:
         for reg in registers:
             clock_signal = None
             for src, _, data in self.G.in_edges(reg, data=True):
-                if data.get('edge_kind') == 'PosEdge':
+                if data.get('edge_kind') in CLOCK_EDGE_KINDS:
                     clock_signal = src
                     break
             if clock_signal:
@@ -132,7 +134,7 @@ class CDCAnalyzer:
 
                 for _, dst, data in self.G.out_edges(node, data=True):
                     ek = data.get('edge_kind', '')
-                    if ek in ('PosEdge', 'NegEdge'):
+                    if ek in TIMING_EDGE_KINDS:
                         continue
                     if dst in visited:
                         continue
@@ -147,7 +149,7 @@ class CDCAnalyzer:
         for reg in registers:
             for src, _, data in self.G.in_edges(reg, data=True):
                 ek = data.get('edge_kind', '')
-                if ek in ('PosEdge', 'NegEdge'):
+                if ek in TIMING_EDGE_KINDS:
                     continue
                 if src in inputs:
                     if not reg_graph.has_edge(src, reg):
@@ -202,52 +204,47 @@ class CDCAnalyzer:
 
 def run_cdc(args):
     """CDC 分析 CLI（P1-1：统一 driver 构造 + envelope 输出）。"""
-    import tempfile
     import os
-    from cli import _resolve_design_input, build_design_driver, format_cli_json, report_failure
+    from navisv.runtime import (
+        design_session, format_cli_json, report_failure,
+    )
     from navisv.contracts import E_TOOL_UNAVAILABLE, E_HANDLER_FAILED
 
     slang_bin = os.environ.get('NAVISV_SLANG_BIN', '~/my_dv_proj/slang/slang')
     if not os.path.exists(os.path.expanduser(slang_bin)):
         return report_failure(args, f'slang not found at {slang_bin}', E_TOOL_UNAVAILABLE)
 
-    output_dir = tempfile.mkdtemp(prefix='navisv_cdc_')
     try:
-        files, filelist = _resolve_design_input(args)
-        dd = build_design_driver(args, files, filelist=filelist, output_dir=output_dir)
-        dd.build()
-        dg = dd.design_graph
+        with design_session(args, prefix='navisv_cdc_') as dd:
+            dg = dd.design_graph
 
-        module_prefix = args.module
-        if not module_prefix:
-            for n in dg.graph.nodes:
-                parts = n.split('.')
-                if len(parts) >= 2:
-                    module_prefix = parts[0]
-                    break
+            module_prefix = args.module
+            if not module_prefix:
+                for n in dg.graph.nodes:
+                    parts = n.split('.')
+                    if len(parts) >= 2:
+                        module_prefix = parts[0]
+                        break
 
-        analyzer = CDCAnalyzer(dg, module_prefix=module_prefix)
-        report = analyzer.analyze()
+            analyzer = CDCAnalyzer(dg, module_prefix=module_prefix)
+            report = analyzer.analyze()
 
-        data = _cdc_to_dict(report)
-        fmt = getattr(args, 'format', 'text') or 'text'
-        limit = getattr(args, 'limit', 50) or 50
+            data = _cdc_to_dict(report)
+            fmt = getattr(args, 'format', 'text') or 'text'
+            limit = getattr(args, 'limit', 50) or 50
 
-        if getattr(args, 'json', False):
-            print(format_cli_json(args, data))
-        elif fmt == 'text':
-            _print_cdc_text(report, limit)
-        elif fmt == 'json':
-            print(format_cli_json(args, data))
-        else:
-            print(f'不支持的格式: {fmt}', file=sys.stderr)
+            if getattr(args, 'json', False):
+                print(format_cli_json(args, data))
+            elif fmt == 'text':
+                _print_cdc_text(report, limit)
+            elif fmt == 'json':
+                print(format_cli_json(args, data))
+            else:
+                print(f'不支持的格式: {fmt}', file=sys.stderr)
 
-        return {'success': True, 'report': data}
+            return {'success': True, 'report': data}
     except Exception as e:
         return report_failure(args, str(e), E_HANDLER_FAILED)
-    finally:
-        import shutil
-        shutil.rmtree(output_dir, ignore_errors=True)
 
 
 def _print_cdc_text(report: CDCReport, limit: int = 50):

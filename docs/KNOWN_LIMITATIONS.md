@@ -115,6 +115,13 @@
     `_enrich_edges_with_conditions` 以 `by_dst` 取代按信号全表扫描，路径追踪只读入边，
     `DesignGraph` 惰性复用单个 `PathTracer`，缓存命中且图已恢复时跳过 AST/Netlist JSON 重解析。
     索引均保持原插入顺序；分析器版本变化仍需人工 bump 缓存 key 前缀。
+27. **A3 运行时分层（已修复）**：`format_cli_json` / `report_failure` / `build_design_driver` /
+    `_resolve_design_input` 等公共服务下沉到 `navisv/runtime.py`，`cli.py` 只再导出；
+    `graph` 层不得再 `from cli import` 或从包门面取 `DesignDriver`，由机械门禁拦截。
+28. **A3 建图模板与边类型口径（已修复）**：21 份 CLI 建图模板和 cdc/clock-stats/eco 的
+    3 个 graph handler 统一走 `runtime.design_session()`（临时目录生命周期集中管理）；
+    已注册但无 handler 的命令显式 rc=1。`ast_analyzer` / `temporal_analyzer` /
+    `cdc_analyzer` / `clock_stats` 的时钟/复位边类型改用 contracts 常量，静态探针防回退。
 
 ## 4. 变更规则
 

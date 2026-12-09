@@ -7,6 +7,8 @@ ClockStats - 时钟/复位信号 fan-out 统计
 from typing import Dict, List
 from dataclasses import dataclass
 
+from navisv.contracts import CLOCK_EDGE_KINDS, RESET_EDGE_KINDS
+
 
 @dataclass
 class ClockStat:
@@ -52,9 +54,10 @@ class ClockStatsAnalyzer:
         for reg in registers:
             for src, _, data in self.G.in_edges(reg, data=True):
                 ek = data.get('edge_kind', '')
-                if ek == 'PosEdge':
+                # A3.4: 口径统一取 contracts 常量，避免四处硬编码漂移。
+                if ek in CLOCK_EDGE_KINDS:
                     clock_map.setdefault(src, []).append(reg)
-                elif ek == 'NegEdge':
+                elif ek in RESET_EDGE_KINDS:
                     reset_map.setdefault(src, []).append(reg)
 
         clock_stats = [ClockStat(clock=k, reg_count=len(v), registers=v)
@@ -73,48 +76,43 @@ class ClockStatsAnalyzer:
 
 def run_clock_stats(args):
     """CLI 入口（P1-1：统一 driver 构造 + envelope 输出）。"""
-    import tempfile
     import os
-    from cli import _resolve_design_input, build_design_driver, format_cli_json, report_failure
+    from navisv.runtime import (
+        design_session, format_cli_json, report_failure,
+    )
     from navisv.contracts import E_TOOL_UNAVAILABLE, E_HANDLER_FAILED
 
     slang_bin = os.environ.get('NAVISV_SLANG_BIN', '~/my_dv_proj/slang/slang')
     if not os.path.exists(os.path.expanduser(slang_bin)):
         return report_failure(args, f'slang not found at {slang_bin}', E_TOOL_UNAVAILABLE)
 
-    output_dir = tempfile.mkdtemp(prefix='navisv_clock_')
     try:
-        files, filelist = _resolve_design_input(args)
-        dd = build_design_driver(args, files, filelist=filelist, output_dir=output_dir)
-        dd.build()
-        dg = dd.design_graph
+        with design_session(args, prefix='navisv_clock_') as dd:
+            dg = dd.design_graph
 
-        module_prefix = args.module
-        if not module_prefix:
-            for n in dg.graph.nodes:
-                parts = n.split('.')
-                if len(parts) >= 2:
-                    module_prefix = parts[0]
-                    break
+            module_prefix = args.module
+            if not module_prefix:
+                for n in dg.graph.nodes:
+                    parts = n.split('.')
+                    if len(parts) >= 2:
+                        module_prefix = parts[0]
+                        break
 
-        analyzer = ClockStatsAnalyzer(dg, module_prefix=module_prefix)
-        analysis = analyzer.analyze()
-        data = _to_dict(analysis)
+            analyzer = ClockStatsAnalyzer(dg, module_prefix=module_prefix)
+            analysis = analyzer.analyze()
+            data = _to_dict(analysis)
 
-        fmt = getattr(args, 'format', 'text') or 'text'
-        if getattr(args, 'json', False):
-            print(format_cli_json(args, data))
-        elif fmt == 'text':
-            _print_stats(analysis)
-        elif fmt == 'json':
-            print(format_cli_json(args, data))
+            fmt = getattr(args, 'format', 'text') or 'text'
+            if getattr(args, 'json', False):
+                print(format_cli_json(args, data))
+            elif fmt == 'text':
+                _print_stats(analysis)
+            elif fmt == 'json':
+                print(format_cli_json(args, data))
 
-        return {'success': True, 'report': data}
+            return {'success': True, 'report': data}
     except Exception as e:
         return report_failure(args, str(e), E_HANDLER_FAILED)
-    finally:
-        import shutil
-        shutil.rmtree(output_dir, ignore_errors=True)
 
 
 def _print_stats(result: Dict):

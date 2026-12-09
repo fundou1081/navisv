@@ -12,7 +12,6 @@ ECO Impact Analyzer — 影响分析和 CDC 对比
 
 import re
 import os
-import tempfile
 from typing import Dict, List, Set, Tuple, Optional, Any
 from dataclasses import dataclass, field
 from collections import deque
@@ -403,9 +402,9 @@ def _cdc_delta_to_dict(delta: CDCImpactReport) -> Dict[str, Any]:
 
 def run_eco(args):
     """ECO 分析 CLI（A1.1：统一 envelope / rc / -o / --dry-run）。"""
-    from cli import (
-        _output_path_error, _resolve_design_input, _write_text_safe,
-        build_design_driver, format_cli_json, report_failure,
+    from navisv.runtime import (
+        _output_path_error, _write_text_safe, design_session,
+        format_cli_json, report_failure,
     )
     from navisv.contracts import E_HANDLER_FAILED, E_INVALID_REQUEST, E_TOOL_UNAVAILABLE
 
@@ -452,7 +451,7 @@ def run_eco(args):
 
 def _run_impact_mode(args):
     """影响分析模式：返回 (data, report)，输出由 run_eco 统一处理。"""
-    from cli import _resolve_design_input, build_design_driver
+    from navisv.runtime import design_session
 
     parser = DiffParser()
     if getattr(args, 'diff', None):
@@ -463,49 +462,33 @@ def _run_impact_mode(args):
     if not changes:
         raise ValueError('未检测到信号改动')
 
-    output_dir = tempfile.mkdtemp(prefix='navisv_eco_')
-    try:
-        files, filelist = _resolve_design_input(args)
-        dd = build_design_driver(args, files, filelist=filelist, output_dir=output_dir)
-        dd.build()
-
+    with design_session(args, prefix='navisv_eco_') as dd:
         max_depth = getattr(args, 'depth', 3) or 3
         analyzer = ECOImpactAnalyzer(dd.design_graph)
         report = analyzer.analyze(changes, max_depth=max_depth)
         return _impact_to_dict(report), report
-    finally:
-        import shutil
-        shutil.rmtree(output_dir, ignore_errors=True)
 
 
 def _run_cdc_mode(args):
     """CDC 对比模式：返回 (data, delta)，输出由 run_eco 统一处理。"""
-    from cli import build_design_driver
+    from navisv.runtime import design_session
 
-    od1 = tempfile.mkdtemp(prefix='navisv_eco_before_')
-    od2 = tempfile.mkdtemp(prefix='navisv_eco_after_')
-    try:
-        before_args = type('Args', (), {
-            'include': getattr(args, 'include', None),
-            'single_unit': getattr(args, 'single_unit', False),
-        })()
-        dd1 = build_design_driver(before_args, [args.before], output_dir=od1, cache=False)
-        dd1.build()
-        dd2 = build_design_driver(before_args, [args.after], output_dir=od2, cache=False)
-        dd2.build()
-
+    before_args = type('Args', (), {
+        'include': getattr(args, 'include', None),
+        'single_unit': getattr(args, 'single_unit', False),
+    })()
+    with design_session(before_args, prefix='navisv_eco_before_',
+                        inputs=([args.before], None), cache=False) as dd1:
         analyzer1 = CDCDeltaAnalyzer(dd1.design_graph)
-        analyzer2 = CDCDeltaAnalyzer(dd2.design_graph)
-
         before_paths = analyzer1.analyze_before()
+
+    with design_session(before_args, prefix='navisv_eco_after_',
+                        inputs=([args.after], None), cache=False) as dd2:
+        analyzer2 = CDCDeltaAnalyzer(dd2.design_graph)
         after_paths = analyzer2.analyze_before()
 
-        delta = analyzer1.compare(before_paths, after_paths)
-        return _cdc_delta_to_dict(delta), delta
-    finally:
-        import shutil
-        shutil.rmtree(od1, ignore_errors=True)
-        shutil.rmtree(od2, ignore_errors=True)
+    delta = analyzer1.compare(before_paths, after_paths)
+    return _cdc_delta_to_dict(delta), delta
 
 
 def _format_impact_report(report: ImpactReport) -> str:
