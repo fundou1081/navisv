@@ -866,13 +866,17 @@ class GraphBuilder:
         # 收集所有无 path 的 Assignment/Conditional 节点的入边和出边信息
         # 用于跳过中间节点，直接连接源信号到目标信号
         intermediate_info = {}  # node_id -> {'in': [(src_path, symbol)], 'out': [(tgt_path, symbol)]}
-        
+        # A2.1: 第一趟顺带建邻接索引，传播阶段不再对每条边线性扫描全量边表。
+        out_edges_by_id: dict = {}
+
         for edge in self.netlist.edges:
             src_node = self.netlist.get_node_by_id(edge.source)
             tgt_node = self.netlist.get_node_by_id(edge.target)
 
             if not src_node or not tgt_node:
                 continue
+
+            out_edges_by_id.setdefault(edge.source, []).append(edge)
 
             # 收集无 path 的 Assignment/Conditional 节点信息
             if tgt_node.kind in ('Assignment', 'Conditional', 'Case', 'Merge') and not tgt_node.path:
@@ -901,16 +905,15 @@ class GraphBuilder:
                     continue  # 已有信息
                 # 如果有入边但没有出边，从入边传播到出边节点
                 if info['in'] and not info['out']:
-                    # 找这个节点的出边
-                    for edge in self.netlist.edges:
-                        if edge.source == nid:
-                            tgt = self.netlist.get_node_by_id(edge.target)
-                            if tgt and tgt.kind in ('Assignment', 'Conditional', 'Case', 'Merge') and not tgt.path:
-                                tgt_info = intermediate_info.get(tgt.id)
-                                if tgt_info and not tgt_info['in']:
-                                    # 从源节点继承入边路径
-                                    for src_path, sym in info['in']:
-                                        tgt_info['in'].append((src_path, sym))
+                    # A2.1: O(1) 取该节点的出边；边顺序与原来全表扫描一致。
+                    for edge in out_edges_by_id.get(nid, ()):
+                        tgt = self.netlist.get_node_by_id(edge.target)
+                        if tgt and tgt.kind in ('Assignment', 'Conditional', 'Case', 'Merge') and not tgt.path:
+                            tgt_info = intermediate_info.get(tgt.id)
+                            if tgt_info and not tgt_info['in']:
+                                # 从源节点继承入边路径
+                                for src_path, sym in info['in']:
+                                    tgt_info['in'].append((src_path, sym))
 
         # 处理边
         for edge in self.netlist.edges:
@@ -1073,13 +1076,20 @@ class GraphBuilder:
             data['bit_mapping'] = bit_mapping
 
     def _enrich_edges_with_conditions(self):
-        """丰富边的条件属性"""
+        """丰富边的条件属性。
+
+        A2.2: 先按 dst 建一次索引（保留原插入顺序），避免对每个信号线性扫描全部边。
+        """
+        edges_by_dst: dict = {}
+        for (src, dst, key), attr in self._edge_attrs.items():
+            edges_by_dst.setdefault(dst, []).append((src, dst, key, attr))
+
         for target_path, conditions in self._signal_conditions.items():
             if not conditions:
                 continue
 
-            for (src, dst, key), attr in self._edge_attrs.items():
-                if dst == target_path and not attr.condition:
+            for src, dst, key, attr in edges_by_dst.get(target_path, ()):
+                if not attr.condition:
                     cond_info = conditions[0]
                     attr.condition = cond_info['condition']
                     attr.condition_kind = cond_info['kind']

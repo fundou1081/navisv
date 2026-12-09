@@ -107,16 +107,27 @@
   - 验收：全量 **843 passed**（832 + 11 新增）；`check_all.py` / `check_completion.py` rc=0；
     `check_real_corpus.py --repo ../gpgpum --all --expect-fixed` rc=0（已知问题 0、新增违规 0）；`git diff --check` 干净
 
-- [ ] **A2 阶段 2：数据结构与热路径**（低风险、极高收益）
-  - [ ] A2.1（O5）`_add_edges` 第一趟顺带建 `out_edges_by_id` 邻接索引，传播时 O(1) 取边；
-    证据：`graph_builder.py:898-913`，O(3·I·E)，实测约 16.75 亿次比较
-  - [ ] A2.2（O6）`_enrich_edges_with_conditions` 建 `by_dst` 索引，O(S·E) → O(S+E)；
-    证据：`graph_builder.py:1077-1091`
-  - [ ] A2.3（O7）`path_tracer.py:504-519` 改用 `self._graph.in_edges(signal, data=True)`，O(P·E) → O(P·deg)
-  - [ ] A2.4（O8）`design_graph.py:1007-1030` 惰性复用单个 `PathTracer`，避免每次深拷贝全部条件
-  - [ ] A2.5（O9）拆分 `_parse_jsons()`：命中缓存时只设路径，跳过重解析；保留 `_source_files` 给轻量分析器
-  - 验收：`check_graph_fingerprint.py` 图指纹不变；现有 trace/路径测试全绿；
-    gpgpum **冷启动**耗时数量级下降（目标分钟级 → 秒级），命中路径进一步下降
+- [x] **A2 阶段 2：数据结构与热路径**（已完成并验收）
+  - [x] A2.1（O5）`_add_edges` 第一趟顺带建 `out_edges_by_id` 邻接索引，传播时 O(1) 取边；
+    证据：原 `graph_builder.py:898-913` 为 O(3·I·E)，实测约 16.75 亿次比较；
+    `tests/test_a2_hotpath.py::test_a21_*` 验证三层中间节点路径仍能传播
+  - [x] A2.2（O6）`_enrich_edges_with_conditions` 建 `by_dst` 索引，O(S·E) → O(S+E)；
+    保留原插入顺序，证据：`test_a22_*` 验证仅匹配 dst 得到条件、不新增边
+  - [x] A2.3（O7）`path_tracer.py` 改用 `self._graph.in_edges(signal, data=True)`，O(P·E) → O(P·deg)；
+    证据：`test_a23_*` 用一条 PosEdge **出边**作诱饵，确认只按入边推时钟
+  - [x] A2.4（O8）`DesignGraph._get_path_tracer()` 惰性复用单个 `PathTracer`，避免每次深拷贝全部条件；
+    `getattr` 兼容旧缓存中无该字段的对象；证据：`test_a24_*`
+  - [x] A2.5（O9）拆出 `_set_json_paths()`：缓存命中且已恢复图时只设 `_ast_json_path` / `_source_files`，
+    跳过 ASTParser / NetlistParser 重解析；未恢复图仍走完整 `_parse_jsons()`；
+    证据：`test_a25_*`（轻量路径 + 全工具缓存命中 spy 计数无重解析）
+  - 验收：全量 **849 passed**（843 + 6 新增）；`check_graph_fingerprint.py` rc=0（基线未改）；
+    `check_all.py` / `check_completion.py` rc=0；gpgpum `--expect-fixed` rc=0；`git diff --check` 干净。
+    实测 gpgpum 40 源文件：原代码冷构建两次约 78s / 次，A2 后冷构建 **7.25s**、缓存命中 **0.95s**，
+    达到「分钟级 → 秒级」目标。
+  - **指纹口径补充**：gpgpum 同一输入多次构建本身不稳定——原代码两次实测边数 38015 / 38020、
+    hash `bd47223a…` / `7037e587…`；合成设计并行边位置也交替。已确认 `slang-netlist` 产出的
+    `netlist.json` 两次 hash 不同（外部工具非确定），故 A2 不以「跨进程指纹完全相同」为验收口径；
+    语义等价由固定夹具的目标测试 + 机械门禁保证，详见 `docs/KNOWN_LIMITATIONS.md` 第 25 条。
 
 - [ ] **A3 阶段 3：依赖反转治理**（中风险）
   - [ ] A3.1（O10）抽出 `navisv/runtime.py`：`_resolve_design_input` / `build_design_driver` /
@@ -151,4 +162,8 @@
 - 2026-12-08 09:1x：提交并推送 `95ff7c6`；完成架构评审报告；R 树标记为历史并补记推送状态；
   新增 A 树（A0–A4 共 4 阶段 + 18 个动作节点），A0.2 优先顺序待用户决定。
 - 2026-12-09 11:5x：用户确认先做 A1。A1.1–A1.4 全部完成，新增 3 个测试文件（11 项）；
-  全量 843 passed；四件套验收通过。**未 commit / 未 push**，等待用户决定。
+  全量 843 passed；四件套验收通过。当日 12:0x 按用户指令**仅 commit**（`41c1b69`），未 push。
+- 2026-12-09 12:0x：用户指令「先 commit 再 A2」。A2.1–A2.5 全部完成，新增 `test_a2_hotpath.py`（6 项）；
+  全量 849 passed；四件套 + `check_graph_fingerprint.py` + 真实语料 `--expect-fixed` 均 rc=0。
+  期间确认 slang-netlist 产物跨进程非确定，已写入 KNOWN_LIMITATIONS 第 25 条并调整指纹验收口径。
+  **A2 未 commit / 未 push**，等待用户决定。

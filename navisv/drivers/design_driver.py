@@ -210,7 +210,11 @@ class DesignDriver:
                         graph_restored = True
                     except Exception as exc:
                         print(f'[cache] 图恢复失败: {exc}, 将重建图', file=sys.stderr)
-                self._parse_jsons()
+                # A2.5: 图已恢复时只需路径与源文件清单，跳过 37MB JSON 重解析。
+                if graph_restored:
+                    self._set_json_paths()
+                else:
+                    self._parse_jsons()
                 if graph_restored:
                     # 只重建轻量分析器；昂贵的 graph_builder._add_edges 不再执行。
                     self._build_constraint_graph()
@@ -340,21 +344,28 @@ class DesignDriver:
                 f"这是工具错误,不是 navisv bug。stderr 末尾:\n{tail}"
             )
     
+    def _set_json_paths(self):
+        """只设置产物路径与源文件清单，不解析 JSON（A2.5 缓存命中快路径）。
+
+        轻量分析器（constraint/covergroup/SVA/callgraph/UVM）从 ast.json 路径自行解析，
+        只需要 ``_source_files``；已恢复的 DesignGraph 不再需要 ASTParser/NetlistParser。
+        """
+        ast_json = os.path.join(self.output_dir, 'ast.json')
+        self._ast_json_path = ast_json if os.path.exists(ast_json) else None
+        self._source_files = self.files
+
     def _parse_jsons(self):
         """解析 JSON 文件"""
+        # A2.5: 路径/源文件统一由轻量方法设置；两处调用口径不再漂移。
+        self._set_json_paths()
+        ast_json = self._ast_json_path
+
         # AST
-        ast_json = os.path.join(self.output_dir, 'ast.json')
-        if os.path.exists(ast_json):
+        if ast_json:
             self._ast_parser = ASTParser(ast_json).parse()
         else:
             self._ast_parser = None
-            ast_json = None
-        
-        # 保存 ast_json 路径供 GraphBuilder 使用
-        self._ast_json_path = ast_json if ast_json and os.path.exists(ast_json) else None
-        # 源文件列表（用于读取源码）
-        self._source_files = self.files
-        
+
         # Netlist
         netlist_json = os.path.join(self.output_dir, 'netlist.json')
         if os.path.exists(netlist_json):

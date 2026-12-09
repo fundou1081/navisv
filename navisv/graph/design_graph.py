@@ -45,6 +45,8 @@ class DesignGraph:
         # 内部存储使用 name mangling，外部无法直接访问
         self.__signal_conditions = signal_conditions or {}
         self._netlist_driver = netlist_driver
+        # A2.4: PathTracer 惰性单例。构造时会深拷贝全部条件，避免每次路径查询重复拷贝。
+        self._path_tracer = None
 
         # F3: GraphBuilder 把 original path 记在节点 attributes.aliases 中。
         # 这里重建 alias -> canonical 映射，让旧 id 仍可查询。
@@ -1004,30 +1006,33 @@ class DesignGraph:
     # 路径追踪 (委托给 PathTracer)
     # ================================================================
 
+    def _get_path_tracer(self) -> PathTracer:
+        """惰性创建并复用 PathTracer；兼容旧缓存中未带该字段的对象。"""
+        tracer = getattr(self, '_path_tracer', None)
+        if tracer is None:
+            tracer = PathTracer(self, self._netlist_driver)
+            self._path_tracer = tracer
+        return tracer
+
     def trace_path(self, from_signal: str, to_signal: str, enrich: bool = True) -> Dict[str, Any]:
         """追踪两个信号之间的路径"""
-        tracer = PathTracer(self, self._netlist_driver)
-        return tracer.trace_path(from_signal, to_signal, enrich)
+        return self._get_path_tracer().trace_path(from_signal, to_signal, enrich)
 
     def trace_full_path(self, src: str, dst: str) -> Dict[str, Any]:
         """完整路径追踪 (含中间节点)"""
-        tracer = PathTracer(self, self._netlist_driver)
-        return tracer.trace_full_path(src, dst)
+        return self._get_path_tracer().trace_full_path(src, dst)
 
     def trace_paths_batch(self, path_specs: List[Tuple[str, str]]) -> Dict[str, Any]:
         """批量路径追踪"""
-        tracer = PathTracer(self, self._netlist_driver)
-        return tracer.trace_paths_batch(path_specs)
+        return self._get_path_tracer().trace_paths_batch(path_specs)
 
     def get_path_timing(self, src: str, dst: str) -> Dict[str, Any]:
         """获取路径时序信息"""
-        tracer = PathTracer(self, self._netlist_driver)
-        return tracer.get_path_timing(src, dst)
+        return self._get_path_tracer().get_path_timing(src, dst)
 
     def generate_timing_report(self, format: str = 'text') -> Dict[str, Any]:
         """生成时序报告"""
-        tracer = PathTracer(self, self._netlist_driver)
-        return tracer.generate_timing_report(format)
+        return self._get_path_tracer().generate_timing_report(format)
 
     # ================================================================
     # 条件覆盖率 (委托给 CoverageAnalyzer)

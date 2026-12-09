@@ -106,6 +106,15 @@
 24. **无 slang 环境的测试行为（A1.4 已修复）**：`test_navisv.py`、`test_single_unit.py` 整模块跳过，
     `test_elk_viewer.py` 在 `_build_html()` 内跳过；无 slang 时 224 passed / 308 skipped / 0 失败。
     其余 13 个文件的 `DesignDriver` 引用在 mock 或纯逻辑分支，未加守卫以免误伤纯逻辑测试。
+25. **slang-netlist 输出的跨进程非确定性（外部工具，A2 期间确认）**：同一 RTL 连续两次生成的
+    `netlist.json` 字节不同；gpgpum 同一 filelist 用**原代码**两次构建得到 38015 / 38020 条边、
+    不同 canonical hash；合成设计中两条并行边的 `location` 会互换。因此「同一真实语料跨进程图指纹
+    逐位相同」不是可验收口径；`scripts/check_graph_fingerprint.py` 校验的是**固定合成图上的序列化规则**，
+    不承诺外部工具产物的逐位稳定。A2 的语义等价由定向测试 + 门禁 + 真实语料 envelope 检查保证。
+26. **A2 热路径索引（已修复）**：`_add_edges` 以 `out_edges_by_id` 取代传播阶段全表扫描，
+    `_enrich_edges_with_conditions` 以 `by_dst` 取代按信号全表扫描，路径追踪只读入边，
+    `DesignGraph` 惰性复用单个 `PathTracer`，缓存命中且图已恢复时跳过 AST/Netlist JSON 重解析。
+    索引均保持原插入顺序；分析器版本变化仍需人工 bump 缓存 key 前缀。
 
 ## 4. 变更规则
 

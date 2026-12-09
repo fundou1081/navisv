@@ -508,9 +508,8 @@ class PathTracer:
                 reset_kind = None
                 target_kind = 'register_output'
 
-                for src, dst, edge_data in self._graph.edges(data=True):
-                    if dst != signal:
-                        continue
+                # A2.3: 只看入边，O(P·deg) 而不是每条路径信号扫描全图边。
+                for src, _dst, edge_data in self._graph.in_edges(signal, data=True):
                     src_short = src.split('.')[-1] if '.' in src else src
                     if src_short == 'clk' and edge_data.get('edge_kind') == 'PosEdge':
                         clock_domain = 'clk'
