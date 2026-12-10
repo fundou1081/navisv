@@ -122,6 +122,18 @@
     3 个 graph handler 统一走 `runtime.design_session()`（临时目录生命周期集中管理）；
     已注册但无 handler 的命令显式 rc=1。`ast_analyzer` / `temporal_analyzer` /
     `cdc_analyzer` / `clock_stats` 的时钟/复位边类型改用 contracts 常量，静态探针防回退。
+29. **A4 安全拆分与未做的大拆分（设计决策）**：A4 只做了三处可逐字节验证的归属调整——
+    Markdown 报告纯函数化、后缀索引与 scope 打分共享、基础 DOT 渲染迁入 `graphviz_exporter`；
+    四入口的排序/歧义/四态契约与两份 DOT 的不同输出契约均原样保留。
+    `DesignGraph` / `ASTAnalyzer` / `cli.main()` 的整体 mixin 拆分暂缓：
+    `self.__signal_conditions` 的 name mangling 依赖所属类名，移入 mixin 会失效；
+    要拆必须先改公开访问器并兼容 pickle 缓存对象。`DesignGraph` 还被 pickle 缓存，
+    新增惰性字段（如 `_node_suffix_index`）必须 `getattr` 兜底旧缓存。
+30. **共享后缀索引的口径边界（A4.2）**：`SuffixIndex` 只建"叶子名 → 路径"索引，
+    `suffix_matches` 在候选内按整段后缀过滤，不合并各入口的排序口径；
+    generate 下标归一化仍保留两套实现（`path_utils._segment_key` 只去尾部数字下标，
+    `ast_analyzer._norm_scope_part` 去掉任意 `[` 之后内容），`score_by_scope` 以 `norm_fn`
+    参数接收调用方口径，不在底层统一。
 
 ## 4. 变更规则
 

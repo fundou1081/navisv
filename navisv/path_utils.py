@@ -10,7 +10,7 @@
 """
 
 import re
-from typing import Dict, Iterable, List, Set
+from typing import Callable, Dict, Iterable, List, Optional, Sequence, Set
 
 _GENERATE_INDEX_RE = re.compile(r"\[\d+\]$")
 
@@ -88,3 +88,56 @@ def leaf_name(path: str) -> str:
 def is_alias_of(path: str, canonical: str) -> bool:
     """判断 path 规范化后是否等于 canonical。"""
     return bool(path) and normalize_path(path) == canonical
+
+
+class SuffixIndex:
+    """A4.2: 路径后缀索引（叶子名 → 完整路径），一次构建、多入口复用。
+
+    只提供**查询能力**，不含任何状态判定或歧义策略：
+    ``canonicalize_signal`` / ``_find_condition_key`` / ``resolve_signal_path`` /
+    ``_extract_expr_path`` 各自保留原有的匹配顺序、排序口径与四态/异常语义。
+
+    索引保留构建时的插入顺序；需要稳定排序的入口在外壳自行 ``sorted()``。
+    """
+
+    def __init__(self, paths: Iterable[str]) -> None:
+        self._by_leaf: Dict[str, List[str]] = {}
+        for path in paths:
+            self._by_leaf.setdefault(leaf_name(path), []).append(path)
+
+    def leaf_matches(self, leaf: str) -> List[str]:
+        """返回叶子名精确等于 ``leaf`` 的路径（保留插入顺序的副本）。"""
+        return list(self._by_leaf.get(leaf, ()))
+
+    def suffix_matches(self, name: str) -> List[str]:
+        """返回 ``path == name`` 或以 ``.<name>`` 结尾的路径（保留插入顺序）。
+
+        与 ``_extract_expr_path`` 的历史口径一致：``name`` 本身可以带层次
+        （如 ``u_b.q``），因此按整段后缀匹配，而非只比较叶子名。
+        """
+        if not name:
+            return []
+        leaf = leaf_name(name)
+        suffix = '.' + name
+        return [p for p in self._by_leaf.get(leaf, ()) if p == name or p.endswith(suffix)]
+
+
+def score_by_scope(matches: Sequence[str], scope_parts: Sequence[str],
+                   norm_fn: Callable[[str], str]) -> Optional[str]:
+    """A4.2: 多候选按作用域段交集打分，唯一胜者返回路径，否则 ``None``。
+
+    纯函数；``norm_fn`` 由调用方提供（generate 下标口径不在此统一）。
+    ``None`` 表示 unknown，调用方决定如何用本入口的契约表达（如 AST 用空串）。
+    """
+    scope = {norm_fn(part) for part in scope_parts}
+    if not scope:
+        return None
+    scored = []
+    for path in matches:
+        parts = {norm_fn(part) for part in path.split('.')[:-1]}
+        scored.append((len(scope & parts), path))
+    if not scored:
+        return None
+    best = max(score for score, _ in scored)
+    winners = [path for score, path in scored if score == best]
+    return winners[0] if len(winners) == 1 else None

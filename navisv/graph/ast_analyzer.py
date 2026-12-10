@@ -14,6 +14,7 @@ from typing import Dict, List, Any, Optional, Tuple, Set
 from navisv.contracts import (
     CLOCK_EDGE_KINDS, RESET_EDGE_KINDS, TIMING_EDGE_KINDS,
 )
+from navisv.path_utils import SuffixIndex, score_by_scope
 
 # A3.4: 生成 AST 条件数据时也复用同一口径，避免值字面量与集合漂移。
 _CLOCK_EDGE = next(iter(CLOCK_EDGE_KINDS))
@@ -52,6 +53,19 @@ class ASTAnalyzer:
         self._signal_conditions: Dict[str, List[Dict[str, Any]]] = {}
         self._timing_ctx: Dict[str, Any] = {}
         self._normalized_index: Optional[Dict[str, List[str]]] = None
+        # A4.2: 后缀索引惰性单例，_node_attrs/graph 在分析期写入，故不 eagerly 建。
+        self._suffix_index: Optional[SuffixIndex] = None
+
+    def _get_suffix_index(self) -> SuffixIndex:
+        """AST 节点 + 图节点的共享后缀索引（惰性构建，避免分析中途读到不全数据）。"""
+        index = getattr(self, '_suffix_index', None)
+        if index is None:
+            nodes = set(self._node_attrs)
+            if self.graph:
+                nodes |= set(self.graph.nodes)
+            index = SuffixIndex(nodes)
+            self._suffix_index = index
+        return index
 
     def analyze(self):
         """执行 AST 条件分析"""
@@ -816,17 +830,15 @@ class ASTAnalyzer:
         return self._normalized_index
 
     def _disambiguate_by_scope(self, matches: List[str]) -> str:
-        """多候选时按当前作用域的实例段打分；不唯一则返回空串（unknown）。"""
-        scope = {self._norm_scope_part(p) for p in self._scope_parts()}
-        if not scope:
-            return ''
-        scored = []
-        for path in matches:
-            parts = {self._norm_scope_part(p) for p in path.split('.')[:-1]}
-            scored.append((len(scope & parts), path))
-        best = max(score for score, _ in scored)
-        winners = [path for score, path in scored if score == best]
-        return winners[0] if len(winners) == 1 else ''
+        """多候选时按当前作用域的实例段打分；不唯一则返回空串（unknown）。
+
+        A4.2: 打分逻辑下沉到 path_utils.score_by_scope 纯函数；本入口保留
+        ``''`` 表示 unknown 的契约与 ``_norm_scope_part`` 的下标口径。
+        """
+        winner = score_by_scope(
+            matches, self._scope_parts(), self._norm_scope_part,
+        )
+        return winner or ''
 
     def _extract_expr_path(self, expr: Dict) -> str:
         """
@@ -857,11 +869,8 @@ class ASTAnalyzer:
                         return norm_matches[0]
 
                 # 2) 后缀匹配：唯一候选才可用；多候选说明作用域信息不足
-                matches = [p for p in self._node_attrs if p == name or p.endswith(f'.{name}')]
-                if self.graph:
-                    matches.extend(n for n in self.graph.nodes
-                                   if n == name or n.endswith(f'.{name}'))
-                matches = sorted(set(matches))
+                #    A4.2: 共享后缀索引；外壳仍 sorted(set()) 保证稳定顺序。
+                matches = sorted(set(self._get_suffix_index().suffix_matches(name)))
                 if len(matches) == 1:
                     return matches[0]
                 if len(matches) > 1:

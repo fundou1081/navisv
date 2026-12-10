@@ -17,6 +17,7 @@ from navisv.graph.signal_errors import (
     SignalAnalysisUnavailableError,
 )
 from navisv.contracts import truncation_metadata
+from navisv.path_utils import SuffixIndex
 
 
 class DesignGraph:
@@ -47,6 +48,10 @@ class DesignGraph:
         self._netlist_driver = netlist_driver
         # A2.4: PathTracer 惰性单例。构造时会深拷贝全部条件，避免每次路径查询重复拷贝。
         self._path_tracer = None
+        # A4.2: 后缀索引惰性单例。图/条件构造完成后只读，索引只建一次；
+        # getattr 兜底旧 pickle 缓存中无该字段的对象。
+        self._node_suffix_index = None
+        self._condition_suffix_index = None
 
         # F3: GraphBuilder 把 original path 记在节点 attributes.aliases 中。
         # 这里重建 alias -> canonical 映射，让旧 id 仍可查询。
@@ -61,6 +66,22 @@ class DesignGraph:
             self.path_aliases[canonical] = sorted(set(aliases))
             for alias in aliases:
                 self._alias_to_node.setdefault(alias, canonical)
+
+    def _get_node_suffix_index(self) -> SuffixIndex:
+        """图节点的共享后缀索引（canonicalize_signal 用）。"""
+        index = getattr(self, '_node_suffix_index', None)
+        if index is None:
+            index = SuffixIndex(self.graph.nodes())
+            self._node_suffix_index = index
+        return index
+
+    def _get_condition_suffix_index(self) -> SuffixIndex:
+        """条件键的共享后缀索引（_find_condition_key / resolve_signal_path 用）。"""
+        index = getattr(self, '_condition_suffix_index', None)
+        if index is None:
+            index = SuffixIndex(self.__signal_conditions.keys())
+            self._condition_suffix_index = index
+        return index
 
     def __repr__(self) -> str:
         return f"DesignGraph(nodes={self.graph.number_of_nodes()}, edges={self.graph.number_of_edges()})"
@@ -193,8 +214,9 @@ class DesignGraph:
             matches = sorted(n for n in nodes if n.startswith(lookup + '.'))
             if not matches:
                 # 4. 叶子名匹配：'result' → 'top.cpu.result'
+                # A4.2: 走共享后缀索引；仍按本入口口径 sorted() 保证稳定顺序。
                 leaf = lookup.split('.')[-1]
-                matches = sorted(n for n in nodes if n.split('.')[-1] == leaf)
+                matches = sorted(self._get_node_suffix_index().leaf_matches(leaf))
 
         if not matches:
             if self.degraded:
@@ -713,9 +735,10 @@ class DesignGraph:
             return _ambiguous(prefix_matches)
 
         # 短名称匹配: signal = 'result', 匹配 'test_signal_attributes.result'
+        # A4.2: 共享索引返回插入顺序；_ambiguous / min(key=len) 外壳不变的
         short_name = signal.split('.')[-1]
         if short_name != signal or not prefix_matches:
-            short_matches = [k for k in self.__signal_conditions if k.split('.')[-1] == short_name]
+            short_matches = self._get_condition_suffix_index().leaf_matches(short_name)
             if len(short_matches) == 1:
                 return short_matches[0]
             elif len(short_matches) > 1:
@@ -751,11 +774,10 @@ class DesignGraph:
         if prefix_matches:
             matches.extend(prefix_matches)
         
-        # 4. 短名称匹配
+        # 4. 短名称匹配（A4.2: 共享索引，外壳的去重/顺序口径不变）
         short_name = signal.split('.')[-1]
         if not prefix_matches or '.' not in signal:
-            short_matches = [k for k in self.__signal_conditions 
-                          if k.split('.')[-1] == short_name]
+            short_matches = self._get_condition_suffix_index().leaf_matches(short_name)
             for m in short_matches:
                 if m not in matches:
                     matches.append(m)
@@ -1048,7 +1070,7 @@ class DesignGraph:
         analyzer = CoverageAnalyzer(self)
         return analyzer.analyze_condition_coverage(signals)
 
-    def export_to_dot(self, file_path: str = None, subgraph: str = None, 
+    def export_to_dot(self, file_path: str = None, subgraph: str = None,
                        include_timing: bool = True, include_conditions: bool = True) -> str:
         """
         导出图到 DOT 格式
@@ -1062,141 +1084,24 @@ class DesignGraph:
 
         Returns:
             DOT 格式字符串 (如果 file_path 为 None)
+
+        Note:
+            A4.3 — 基础 DOT 渲染实现已迁入 navisv.graph.graphviz_exporter.export_basic_dot，
+            本方法只保留节点筛选策略与调用入口；输出契约不变。
         """
-        # 获取要导出的节点
+        from navisv.graph.graphviz_exporter import export_basic_dot
+
         if subgraph:
             nodes = self._filter_nodes_by_pattern(subgraph)
         else:
             nodes = list(self.graph.nodes())
 
-        # 构建 DOT 内容
-        lines = []
-        lines.append('digraph design_graph {')
-        lines.append('    # Graph attributes')
-        lines.append('    rankdir=LR;')
-        lines.append('    splines=ortho;')
-        lines.append('    nodesep=0.5;')
-        lines.append('    ranksep=0.8;')
-        lines.append('')
-
-        # 添加节点定义
-        lines.append('    # Nodes')
-        for node in nodes:
-            attrs = self.graph.nodes[node]
-            node_label = node.split('.')[-1]  # 简短名称
-            
-            # 节点样式
-            kind = attrs.get('kind', 'unknown')
-            timing = attrs.get('timing', 'unknown')
-            
-            # 根据类型设置形状和颜色
-            shape = 'box'
-            color = '#333333'
-            fillcolor = 'white'
-            
-            if kind == 'Port':
-                shape = 'oval'
-                color = '#0066cc'
-            elif kind == 'State':
-                shape = 'box'
-                color = '#009966'
-            elif kind == 'Net':
-                shape = 'ellipse'
-            
-            # 时序信息颜色
-            if include_timing:
-                if timing == 'sequential':
-                    fillcolor = '#e6f3ff'
-                elif timing == 'combinational':
-                    fillcolor = '#fff9e6'
-            
-            # 构建节点属性
-            tooltip_parts = [f"{node_label}", f"kind: {kind}", f"timing: {timing}"]
-            
-            # 添加时钟域信息
-            if include_timing and node in self.__signal_conditions and self.__signal_conditions[node]:
-                c = self.__signal_conditions[node][0]
-                clk = c.get('clock_domain', '')
-                reset = c.get('reset_kind', '')
-                if clk:
-                    tooltip_parts.append(f"clock: {clk.split('.')[-1]}")
-                if reset:
-                    tooltip_parts.append(f"reset: {reset}")
-            
-            tooltip = '\\n'.join(tooltip_parts)
-            
-            lines.append(f'    "{node}" [')
-            lines.append(f'        label="{node_label}"')
-            lines.append(f'        shape={shape}')
-            lines.append(f'        style=filled')
-            lines.append(f'        fillcolor="{fillcolor}"')
-            lines.append(f'        color="{color}"')
-            lines.append(f'        fontname="Helvetica"')
-            lines.append(f'        fontsize=10')
-            lines.append(f'        tooltip="{tooltip}"')
-            lines.append('    ];')
-
-        lines.append('')
-
-        # 添加边定义
-        lines.append('    # Edges')
-        for src, dst, data in self.graph.edges(nodes, data=True):
-            edge_label_parts = []
-            
-            # 关系类型
-            relation = data.get('relation', '')
-            if relation:
-                edge_label_parts.append(relation)
-            
-            # 时序类型
-            if include_timing:
-                timing = data.get('timing', '')
-                if timing:
-                    edge_label_parts.append(f"[{timing}]")
-            
-            # 条件信息
-            if include_conditions:
-                condition = data.get('condition', '')
-                if condition:
-                    edge_label_parts.append(f"({condition[:30]}...)" if len(condition) > 30 else f"({condition})")
-            
-            edge_label = ', '.join(edge_label_parts) if edge_label_parts else ''
-            
-            # 边样式
-            color = '#666666'
-            penwidth = '1.0'
-            
-            if relation == 'controls':
-                color = '#cc6600'
-                penwidth = '1.5'
-            elif data.get('cross_clock'):
-                color = '#ff0000'
-                penwidth = '2.0'
-            elif timing == 'sequential' or timing == 'sequential_input':
-                color = '#0066cc'
-            elif timing == 'combinational':
-                color = '#999900'
-            
-            lines.append(f'    "{src}" -> "{dst}" [')
-            if edge_label:
-                lines.append(f'        label="{edge_label}"')
-            lines.append(f'        color="{color}"')
-            lines.append(f'        penwidth="{penwidth}"')
-            lines.append(f'        fontname="Helvetica"')
-            lines.append(f'        fontsize=9')
-            lines.append('    ];')
-
-        lines.append('}')
-
-        dot_content = '\n'.join(lines)
-
-        # 写入文件或返回
-        if file_path:
-            with open(file_path, 'w') as f:
-                f.write(dot_content)
-            return None
-        else:
-            return dot_content
+        return export_basic_dot(
+            self, nodes,
+            file_path=file_path,
+            include_timing=include_timing,
+            include_conditions=include_conditions,
+        )
 
     def export_to_svg(self, file_path: str, subgraph: str = None,
                        include_timing: bool = True, include_conditions: bool = True) -> bool:
@@ -1275,32 +1180,13 @@ class DesignGraph:
         return nodes
 
     def _generate_markdown_report(self, data: Dict) -> str:
-        """生成 Markdown 格式的报告"""
-        lines = ["# Timing Report\n", "## Summary\n"]
-        s = data['summary']
-        lines.extend([f"| Metric | Value |", f"|---------|-------|",
-                      f"| Total Signals | {s['total_signals']} |",
-                      f"| Signals with Timing | {s['signals_with_timing']} |",
-                      f"| Clock Domains | {s['clock_domains']} |",
-                      f"| Registers | {s['registers']} |",
-                      f"| Async Paths | {s['async_paths']} |",
-                      f"| Cross-Clock Paths | {s['cross_clock_paths']} |", ""])
-        lines.append("## Clock Domains\n")
-        for clk, info in data['clock_domains'].items():
-            lines.append(f"### {clk} (reset={info['reset_kind']})\n")
-            lines.append(f"- Registers: {len(info['registers'])}")
-            lines.append(f"- Combinational: {len(info['signals'])}")
-            if info['registers']:
-                lines.append(f"- Examples: `{'`, `'.join([s.split('.')[-1] for s in info['registers'][:5]])}`")
-            lines.append("")
-        if data['cross_clock_paths']:
-            lines.append("## CDC Risks\n")
-            lines.extend([f"| Source | Target | Source Clock | Target Clock |",
-                          f"|--------|--------|--------------|---------------|"])
-            for p in data['cross_clock_paths'][:10]:
-                lines.append(f"| {p['source'].split('.')[-1]} | {p['target'].split('.')[-1]} | {p['source_clock']} | {p['target_clock']} |")
-            lines.append("")
-        return '\n'.join(lines)
+        """生成 Markdown 格式的报告。
+
+        A4.1: 纯格式化逻辑已迁到 navisv.graph.report_formatters；本方法保留为
+        兼容入口，公开 API 与 pickle 实例字段均不变。
+        """
+        from navisv.graph.report_formatters import format_timing_markdown
+        return format_timing_markdown(data)
 
 
 if __name__ == '__main__':

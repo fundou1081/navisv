@@ -148,11 +148,22 @@
     `check_command_surface.py` / `check_all.py` / `check_completion.py` / `check_graph_fingerprint.py` rc=0；
     gpgpum `--expect-fixed` rc=0（7 条命令 envelope 合法、新增违规 0）；`git diff --check` 干净。
 
-- [ ] **A4 阶段 4：大拆分**（高风险，默认暂缓）
-  - [ ] A4.1 `DesignGraph`（1277 行/49 方法）、`ASTAnalyzer`（1292 行/38 方法）、`cli.main()`（410 行）职责拆分
-  - [ ] A4.2 路径解析共享底层索引（后缀索引 / scope 打分器），**保留各入口策略外壳**，不合并返回契约
-  - [ ] A4.3 DOT 导出两份合一（`design_graph.py:1046-1194` 与 `graphviz_exporter.py:235-411`）
-  - 验收：暂不排期；须先完成 A1–A3 并用真实语料证明无回归，再决定是否启动
+- [x] **A4 阶段 4：大拆分**（完成安全子集；高风险整体拆分记录理由暂缓）
+  - [x] A4.1（最小安全步）把 `_generate_markdown_report` 抽到 `navisv/graph/report_formatters.py`
+    的纯函数 `format_timing_markdown`，`DesignGraph` 保留兼容委托；公开 API 与 pickle 实例字段不变。
+    证据：`test_a4_report_split.py` 2 项，迁出前后两种形态逐字节一致。
+    **整体 mixin/委托大拆分暂缓**：`self.__signal_conditions` 是 name-mangled 私有字段，
+    移入 mixin 会改变 mangling 前缀而失效；要拆必须先改公开访问器，涉及数十处查询方法，
+    `DesignGraph` 还被 pickle 缓存（旧对象需兼容）。当前无外部需求驱动，收益不抵回归风险。
+  - [x] A4.2 `path_utils.SuffixIndex` + `score_by_scope` 共享底层；`design_graph` 三处叶子匹配、
+    `ast_analyzer` 后缀匹配与 scope 打分改为复用，**四入口策略外壳一字不改**。
+    证据：`test_a4_path_index.py` 7 项；改造前后固定图 13 查询 × 4 入口 × healthy/degraded
+    输出 JSON 逐字节一致；`test_contract_c7` 的 oracle 独立性未受影响。
+  - [x] A4.3 基础 DOT 渲染迁入 `graphviz_exporter.export_basic_dot`，`DesignGraph.export_to_dot`
+    只保留节点筛选与委托；与 CLI 实际使用的 `export_dg_dot` 是**两种输出契约**，不合并返回。
+    证据：`test_a4_dot_export.py` 5 项，四种参数组合输出逐字节一致。
+  - 验收：全量 **869 passed**（A3 的 855 + 14 新增：dot 5 / path 7 / report 2）；
+    四件套 + `check_command_surface.py` + 真实语料 `--expect-fixed` 均 rc=0；`git diff --check` 干净。
 
 ### 明确不做（评审结论，写入计划防止回潮）
 
@@ -178,3 +189,9 @@
 - 2026-12-09 13:1x：继续 A3。A3.1–A3.4 全部完成：runtime 分层、三 handler 与 21 份模板统一
   `design_session`、边类型常量口径；新增 `test_a3_runtime.py`（6 项）；全量 855 passed，
   四件套 + 命令面门禁 + 真实语料均 rc=0。**A3 未 commit / 未 push**，等待用户决定。
+  当日 13:4x 按用户指令提交 A3：`1cde49a`（未推送）。
+- 2026-12-09 13:5x：继续 A4。A4.1（纯函数拆分）/ A4.2（共享后缀索引与 scope 打分）/
+  A4.3（DOT 渲染归属统一）全部完成，新增 3 个测试文件（14 项）；全量 869 passed，
+  四件套 + 命令面门禁 + 真实语料均 rc=0。
+- 2026-12-10 17:5x：用户确立强制约定「每次改完都要 commit」。重新验收 A4（869 passed、
+  全部门禁 rc=0）后提交；**A4 已 commit，未 push**（push 待用户单独授权）。

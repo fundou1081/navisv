@@ -4,7 +4,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/downloads/)
-[![Tests](https://img.shields.io/badge/tests-855%20passed-brightgreen.svg)](#测试状态)
+[![Tests](https://img.shields.io/badge/tests-869%20passed-brightgreen.svg)](#测试状态)
 
 navisv 将 RTL 设计转化为结构化查询，让 AI Agent 能够直接回答：
 - 这个信号从哪来？到哪去？
@@ -1246,7 +1246,7 @@ slang / slang-netlist
 
 ## 测试状态
 
-全量：**855 passed**（`python3 -m pytest -q`，2026-12）。
+全量：**869 passed**（`python3 -m pytest -q`，2026-12）。
 
 | 模块 | 测试文件 | 数量 |
 |------|---------|------|
@@ -1273,6 +1273,7 @@ slang / slang-netlist
 | A1 契约收口 / 输出契约 / 无假成功 | `test_eco_contract`, `test_output_contract`, `test_no_false_success` | 11 |
 | A2 热路径索引 / PathTracer 复用 / 缓存快路径 | `test_a2_hotpath` | 6 |
 | A3 运行时分层 / 统一建图 runner / 边类型常量 | `test_a3_runtime` | 6 |
+| A4 安全拆分 / 共享索引 / DOT 归属统一 | `test_a4_dot_export`, `test_a4_path_index`, `test_a4_report_split` | 14 |
 
 > 修复历史见 [docs/FIX_PLAN_2026-12-04.md](docs/FIX_PLAN_2026-12-04.md)（F0–F4 执行记录）。
 
@@ -1320,7 +1321,7 @@ navisv/
 └── tests/
     ├── sv/                         # 测试用 SV 文件
     ├── fixtures/                   # 合成 RTL fixture（elk_counter / test_sva 等）
-    └── test_*.py                   # 855 个测试（见「测试状态」）
+    └── test_*.py                   # 869 个测试（见「测试状态」）
 ```
 
 ## 环境要求

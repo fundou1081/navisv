@@ -20,9 +20,9 @@
 
 | ID | 宣称（出处） | 证据等级 | 复现命令 | 状态 |
 |----|--------------|----------|----------|------|
-| C-01 | 全量测试 **855 passed**（README:7 badge、README 测试状态章节） | `fixture` | `python3 -m pytest -q` | ✅ verified 2026-12-09（本工作区，miniconda Python 3.11，全量 855 passed） |
-| C-02 | 测试状态表分模块数量合计 855（README 测试状态章节） | `fixture` | `python3 -m pytest -q --collect-only`（末行汇总） | ✅ verified（C5–C8 + 首次上手 59 项 + 真实语料回归 14 项 + A1 契约收口 11 项 + A2 热路径 6 项 + A3 分层 6 项已计入） |
-| C-03 | 项目结构注释「855 个测试」（README 项目结构章节） | `fixture` | 同 C-01 | ✅ verified（C6 修正原先残留的 759） |
+| C-01 | 全量测试 **869 passed**（README:7 badge、README 测试状态章节） | `fixture` | `python3 -m pytest -q` | ✅ verified 2026-12-09（本工作区，miniconda Python 3.11，全量 869 passed） |
+| C-02 | 测试状态表分模块数量合计 869（README 测试状态章节） | `fixture` | `python3 -m pytest -q --collect-only`（末行汇总） | ✅ verified（C5–C8 + 首次上手 59 项 + 真实语料回归 14 项 + A1 契约收口 11 项 + A2 热路径 6 项 + A3 分层 6 项 + A4 安全拆分 14 项已计入） |
+| C-03 | 项目结构注释「869 个测试」（README 项目结构章节） | `fixture` | 同 C-01 | ✅ verified（C6 修正原先残留的 759） |
 | C-04 | 「9 大能力模块，覆盖 RTL 设计分析完整链路」（README:376） | `unverified` | 无：「能力模块」无机器可读定义，也无计数器 | ⚠️ 散文式宣称，不参与契约；如需保留请给出可枚举清单 |
 | C-05 | 命令面共 **30** 条命令（`capabilities --json`，基线文件） | `snapshot` | `python cli.py --json capabilities`（读 `result.commands` 长度）；`python scripts/check_command_surface.py` | ✅ verified 2026-12-07 |
 | C-06 | 「27 个含 `--filelist` 的子命令」（FIX_PLAN:240） | `unverified` | `python - <<'PY' ... PY`（需先定义统计口径） | ⚠️ 历史快照，未与 C5 后的命令面重新核对 |
@@ -48,6 +48,8 @@
 | C-26 | `--json` 下 stdout 恒为单一 envelope（含 `--format dot/mermaid/all`、`eco` 失败路径） | `fixture` | `python -m pytest -q tests/test_output_contract.py tests/test_eco_contract.py tests/test_no_false_success.py` | ✅ verified 2026-12-09：修复前实测 `eco --json` 失败 stdout 0 字节、`--json --format dot` 裸图文本；现在 11 项回归覆盖三种图格式 + eco 成功/失败 + result=None 假成功 |
 | C-27 | A2 热路径索引保持语义等价：中间节点传播、条件归属、入边时钟推断、PathTracer 复用、缓存命中免解析 | `fixture` | `python -m pytest -q tests/test_a2_hotpath.py`；`python scripts/check_graph_fingerprint.py`；`python scripts/check_real_corpus.py --repo ../gpgpum --all --expect-fixed` | ✅ verified 2026-12-09：6 项目标测试全绿，固定合成图指纹 rc=0，gpgpum 7 条命令合法 envelope、已知问题 0、新增违规 0。跨进程逐位指纹相同**不作为**本条依据（slang-netlist 输出本身非确定，见 KNOWN_LIMITATIONS 第 25 条） |
 | C-28 | A3 分层：graph 层无 `cli` 反向依赖；21 份建图模板收敛到 `runtime.design_session`；四处时钟推断复用 contracts 边类型常量 | `fixture` | `python -m pytest -q tests/test_a3_runtime.py`；`python scripts/check_command_surface.py`；`python scripts/check_real_corpus.py --repo ../gpgpum --all --expect-fixed` | ✅ verified 2026-12-09：6 项目标测试 + 机械门禁 rc=0；gpgpum 7 条命令 envelope 合法、新增违规 0；A1/A2 的 envelope 与性能契约未回退 |
+| C-29 | A4 安全拆分保持语义等价：基础 DOT 四种参数组合、路径解析四入口 × healthy/degraded、Markdown 报告两种形态均逐字节不变 | `fixture` | `python -m pytest -q tests/test_a4_dot_export.py tests/test_a4_path_index.py tests/test_a4_report_split.py`；`python scripts/check_all.py`；`python scripts/check_real_corpus.py --repo ../gpgpum --all --expect-fixed` | ✅ verified 2026-12-09：14 项目标测试全绿；迁出前后基线 JSON 逐字节一致；oracle 独立性（C7）未受影响；gpgpum 已知违规 0 |
+| C-30 | A4 整体大拆分暂缓（设计决策，非缺陷）：mixin 拆分会因 `self.__signal_conditions` 的 name mangling 前缀变化失效，需先改公开访问器并兼容 pickle 缓存 | `snapshot` | `docs/ARCHITECTURE_REVIEW_2026-12-07.md` 阶段 4；`plantree.md` A4.1 | ✅ decided 2026-12-09：只做纯函数最小安全步；无外部需求驱动时不承担全量回归风险 |
 
 ## 未覆盖的外部证据
 

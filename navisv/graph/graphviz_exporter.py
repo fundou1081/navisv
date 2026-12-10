@@ -232,6 +232,157 @@ def _make_legend() -> str:
 
 # ── 核心导出函数 ────────────────────────────────────────────────────────────
 
+def export_basic_dot(
+    dg,
+    nodes: List[str],
+    file_path: Optional[str] = None,
+    include_timing: bool = True,
+    include_conditions: bool = True,
+) -> Optional[str]:
+    """基础 DOT 导出（A4.3 从 ``DesignGraph.export_to_dot`` 迁入）。
+
+    与 :func:`export_dg_dot` 是**两种输出契约**，不是同一实现的两份拷贝：
+
+    * 本函数：graph id=design_graph、tooltip 样式、条件原文截断、可选写文件；
+      由 ``DesignGraph.export_to_dot`` 与 ``export_to_svg`` 使用。
+    * ``export_dg_dot``：graph id=navisv、legend/cluster/CDC 高亮、裁剪参数；
+      CLI 的 dot/risk/verify 命令使用。
+
+    合并的是**归属**（同一模块统一维护），不是返回契约。逐行保持迁出前行为，
+    包括 ``include_timing=False`` 时边颜色判断沿用节点循环末值 ``timing`` 的历史语义。
+    """
+    graph = dg.graph
+    conditions = dg.get_all_signal_conditions()
+
+    lines: List[str] = []
+    lines.append('digraph design_graph {')
+    lines.append('    # Graph attributes')
+    lines.append('    rankdir=LR;')
+    lines.append('    splines=ortho;')
+    lines.append('    nodesep=0.5;')
+    lines.append('    ranksep=0.8;')
+    lines.append('')
+
+    # 添加节点定义
+    lines.append('    # Nodes')
+    for node in nodes:
+        attrs = graph.nodes[node]
+        node_label = node.split('.')[-1]  # 简短名称
+
+        # 节点样式
+        kind = attrs.get('kind', 'unknown')
+        timing = attrs.get('timing', 'unknown')
+
+        # 根据类型设置形状和颜色
+        shape = 'box'
+        color = '#333333'
+        fillcolor = 'white'
+
+        if kind == 'Port':
+            shape = 'oval'
+            color = '#0066cc'
+        elif kind == 'State':
+            shape = 'box'
+            color = '#009966'
+        elif kind == 'Net':
+            shape = 'ellipse'
+
+        # 时序信息颜色
+        if include_timing:
+            if timing == 'sequential':
+                fillcolor = '#e6f3ff'
+            elif timing == 'combinational':
+                fillcolor = '#fff9e6'
+
+        # 构建节点属性
+        tooltip_parts = [f"{node_label}", f"kind: {kind}", f"timing: {timing}"]
+
+        # 添加时钟域信息
+        if include_timing and node in conditions and conditions[node]:
+            c = conditions[node][0]
+            clk = c.get('clock_domain', '')
+            reset = c.get('reset_kind', '')
+            if clk:
+                tooltip_parts.append(f"clock: {clk.split('.')[-1]}")
+            if reset:
+                tooltip_parts.append(f"reset: {reset}")
+
+        tooltip = '\\n'.join(tooltip_parts)
+
+        lines.append(f'    "{node}" [')
+        lines.append(f'        label="{node_label}"')
+        lines.append(f'        shape={shape}')
+        lines.append(f'        style=filled')
+        lines.append(f'        fillcolor="{fillcolor}"')
+        lines.append(f'        color="{color}"')
+        lines.append(f'        fontname="Helvetica"')
+        lines.append(f'        fontsize=10')
+        lines.append(f'        tooltip="{tooltip}"')
+        lines.append('    ];')
+
+    lines.append('')
+
+    # 添加边定义
+    lines.append('    # Edges')
+    for src, dst, data in graph.edges(nodes, data=True):
+        edge_label_parts = []
+
+        # 关系类型
+        relation = data.get('relation', '')
+        if relation:
+            edge_label_parts.append(relation)
+
+        # 时序类型
+        if include_timing:
+            timing = data.get('timing', '')
+            if timing:
+                edge_label_parts.append(f"[{timing}]")
+
+        # 条件信息
+        if include_conditions:
+            condition = data.get('condition', '')
+            if condition:
+                edge_label_parts.append(
+                    f"({condition[:30]}...)" if len(condition) > 30 else f"({condition})"
+                )
+
+        edge_label = ', '.join(edge_label_parts) if edge_label_parts else ''
+
+        # 边样式
+        color = '#666666'
+        penwidth = '1.0'
+
+        if relation == 'controls':
+            color = '#cc6600'
+            penwidth = '1.5'
+        elif data.get('cross_clock'):
+            color = '#ff0000'
+            penwidth = '2.0'
+        elif timing == 'sequential' or timing == 'sequential_input':
+            color = '#0066cc'
+        elif timing == 'combinational':
+            color = '#999900'
+
+        lines.append(f'    "{src}" -> "{dst}" [')
+        if edge_label:
+            lines.append(f'        label="{edge_label}"')
+        lines.append(f'        color="{color}"')
+        lines.append(f'        penwidth="{penwidth}"')
+        lines.append(f'        fontname="Helvetica"')
+        lines.append(f'        fontsize=9')
+        lines.append('    ];')
+
+    lines.append('}')
+
+    dot_content = '\n'.join(lines)
+
+    if file_path:
+        with open(file_path, 'w') as f:
+            f.write(dot_content)
+        return None
+    return dot_content
+
+
 def export_dg_dot(
     dg,
     module_prefix: str = '',
