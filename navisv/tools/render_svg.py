@@ -141,10 +141,14 @@ def _render_node(c: Dict, offset_x: float, offset_y: float) -> List[str]:
 
 
 def _render_edge(e: Dict, offset_x: float, offset_y: float) -> List[str]:
-    """Render an edge as orthogonal path with arrow marker."""
+    """Render an edge as orthogonal path with arrow marker.
+
+    (P2-1) 跨模块边 (``properties.cross_module``) 用虚线，与 DOT/Mermaid/viewer 一致。
+    """
     props = e.get('properties', {}) or {}
     timing = props.get('timing', 'unknown')
     color, marker_id = EDGE_STYLE.get(timing, ('#7f8c8d', 'arrow-gray'))
+    dash = ' stroke-dasharray="6,3"' if props.get('cross_module') else ''
 
     parts = []
     for sec in e.get('sections', []):
@@ -160,8 +164,8 @@ def _render_edge(e: Dict, offset_x: float, offset_y: float) -> List[str]:
         pts_off = [(x + offset_x, y + offset_y) for x, y in pts]
         d = 'M ' + ' L '.join(f'{x:.1f},{y:.1f}' for x, y in pts_off)
         parts.append(
-            f'<path d="{d}" fill="none" stroke="{color}" stroke-width="3" '
-            f'opacity="0.9" marker-end="url(#{marker_id})"/>'
+            f'<path d="{d}" fill="none" stroke="{color}" stroke-width="3"'
+            f'{dash} opacity="0.9" marker-end="url(#{marker_id})"/>'
         )
     return parts
 
@@ -209,6 +213,13 @@ def _render_legend(W: int, H: int, padding: int) -> List[str]:
             f'stroke="{color}" stroke-width="3" marker-end="url(#{marker})"/>'
         )
         parts.append(f'<text x="{EX+44}" y="{ly}" font-size="12" fill="#2c3e50">{name}</text>')
+    # (P2-1) 跨模块边图例（虚线）
+    ly = LY + 18 + 2 * 15
+    parts.append(
+        f'<line x1="{EX}" y1="{ly-3}" x2="{EX+30}" y2="{ly-3}" '
+        f'stroke="#7f8c8d" stroke-width="3" stroke-dasharray="6,3" marker-end="url(#arrow-gray)"/>'
+    )
+    parts.append(f'<text x="{EX+44}" y="{ly}" font-size="12" fill="#2c3e50">Cross-module (dashed)</text>')
     return parts
 
 

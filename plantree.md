@@ -165,6 +165,28 @@
   - 验收：全量 **869 passed**（A3 的 855 + 14 新增：dot 5 / path 7 / report 2）；
     四件套 + `check_command_surface.py` + 真实语料 `--expect-fixed` 均 rc=0；`git diff --check` 干净。
 
+---
+
+## 第三部分：旧需求清单收尾（2026-12-10 起，来源 `docs/NEXT_PLAN.md`）
+
+> R / A 树均已收口，按用户指令逐个清理 NEXT_PLAN 遗留 P2 项。每完成一项即 commit。
+
+- [x] **P2-1 跨模块路径虚线标注**（已完成并验收）
+  - [x] P2-1.1 判定口径统一到 `navisv/path_utils.is_cross_module`（top-level 第一段不同），
+    `graphviz_exporter._is_cross_module` 保留薄封装对外名称不变。
+  - [x] P2-1.2 DOT 原有 `dashed` + `跨模块` 标签锁定不回退。
+  - [x] P2-1.3 Mermaid 跨模块边用虚线：普通边 `-.->`、CDC 边 `-.-`，保留 `[跨]` 后缀；
+    risk / verify 两个导出器都覆盖，非跨模块边逐字节不变。
+  - [x] P2-1.4 ELK 补齐：edge `properties.cross_module` + viewer `<line>` inline
+    `stroke-dasharray="6,3"` + CSS `.edge.cross-module` 兜底 + 静态 SVG 导出虚线 +
+    viewer 内 Mermaid 导出虚线 + 详情面板/图例。label 文本刻意不改，保持输出字节不变。
+  - 证据：`tests/test_p21_cross_module.py` 17 项；全量 **886 passed**（869 + 17）；
+    四件套 + `check_command_surface.py` + `check_graph_fingerprint.py` + 真实语料均 rc=0；
+    `git diff --check` 干净。
+
+- [ ] **P2-2 约束 → Covergroup 代码生成**（待做）
+- [ ] **P2-4 边上标注路径层级/跳数**（待做）
+
 ### 明确不做（评审结论，写入计划防止回潮）
 
 1. 不把 risk / cdc / coverage 结果整体持久化缓存：key 不含分析器版本与参数，陈旧契约结论比慢更糟。
@@ -194,4 +216,8 @@
   A4.3（DOT 渲染归属统一）全部完成，新增 3 个测试文件（14 项）；全量 869 passed，
   四件套 + 命令面门禁 + 真实语料均 rc=0。
 - 2026-12-10 17:5x：用户确立强制约定「每次改完都要 commit」。重新验收 A4（869 passed、
-  全部门禁 rc=0）后提交；**A4 已 commit，未 push**（push 待用户单独授权）。
+  全部门禁 rc=0）后提交 `e4b21f6`（未 push）。当日 18:0x 用户授权「先推送」，
+  A1–A4 四个提交全部 push（95ff7c6..e4b21f6），本地与 origin/main 同步。
+- 2026-12-10 18:5x：用户指令「来做 p2-1」。P2-1.1–P2-1.4 全部完成：共享判定、Mermaid/ELK
+  虚线、三视图图例/详情；新增 `test_p21_cross_module.py`（17 项）；全量 886 passed，
+  四件套 + 命令面 + 指纹 + 真实语料均 rc=0。按强制约定改完即 commit（见 git log）。

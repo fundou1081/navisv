@@ -35,12 +35,15 @@
 
 ## P2 - 中优先 (提升结果可信度)
 
-### P2-1: 跨模块路径标注
-- [x] 跨模块边检测: `_is_cross_module(src, dst)` 函数 (top-level module 不同)
-- [x] DOT: cross-module 边 `style=dashed` + `label="... [X]"` + `penwidth=1.5`
-- [x] Mermaid: cross-module 边使用 `-.-` 样式 + `[X]` 后缀
-- [x] 模块边界节点 (depth>=4, kind=Port) 用 `doublebox` 形状 + 蓝色高亮
-- [x] 测试: chipsonar 5条跨模块边正确标记, 27个模块边界节点
+### P2-1: 跨模块路径标注（2026-12-10 补齐 ELK/Mermaid 后全绿）
+- [x] 跨模块边检测: `_is_cross_module(src, dst)` 薄封装 → 共享 `navisv.path_utils.is_cross_module`
+- [x] DOT: cross-module 边 `style=dashed` + `跨模块` 标签
+- [x] Mermaid: 跨模块边虚线（普通边 `-.->`、CDC 边 `-.-`）+ `[跨]` 后缀
+- [x] ELK: 边 `properties.cross_module` + viewer `<line>` inline `stroke-dasharray` +
+      SVG 静态导出虚线 + viewer 内 Mermaid 导出虚线 + 图例/详情面板
+- [x] 模块边界节点 (depth>=4, kind=Port) 用 `doublebox` 形状 + 蓝色高亮（DOT）
+- [x] 测试: `tests/test_p21_cross_module.py` 17 项（三视图 + 判定口径 + 非跨模块字节不变）；
+      历史 chipsonar 5 条跨模块边 / 27 个边界节点记录保留
 
 ### P2-2: 约束 → Coverage 代码生成
 - [ ] 从"文本建议"升级为"可直接运行的 covergroup 代码段"

@@ -24,6 +24,8 @@ navisv 图形可视化导出器
 import networkx as nx
 from typing import Dict, Any, List, Optional, Callable, Tuple, Set, Set
 
+from navisv.path_utils import is_cross_module
+
 
 # ── 颜色常量 ────────────────────────────────────────────────────────────────
 
@@ -78,10 +80,22 @@ def _edge_color(timing: str, edge_kind: str, condition: str) -> Tuple[str, str]:
 
 
 def _is_cross_module(src: str, dst: str) -> bool:
-    """检查边是否跨模块边界 (top-level module 不同)"""
-    sp = src.split('.')
-    dp = dst.split('.')
-    return sp[0] != dp[0] if sp and dp else False
+    """检查边是否跨模块边界 (top-level module 不同)。
+
+    P2-1: 薄封装到共享工具，DOT/Mermaid/ELK 口径一致；对外名称不变。
+    """
+    return is_cross_module(src, dst)
+
+
+def _mermaid_link(arrow: str, cross: bool) -> str:
+    """P2-1: 跨模块边用 Mermaid 虚线链接。
+
+    与 DOT 一致——跨模块优先级高于边类型，直接以虚线覆盖原线型；
+    非跨模块时原样返回，保证既有输出逐字节不变。
+    """
+    if not cross:
+        return arrow
+    return {'-->': '-.->', '==>': '-.->', '==': '-.-'}.get(arrow, '-.->')
 
 
 def _node_depth(node: str) -> int:
@@ -626,6 +640,7 @@ def export_risk_mermaid(
     - risk level 通过节点颜色后缀 🔴🟠🟡🟢 表示
     - CDC 路径用 ==> 双线 + ⚡CDC 标签高亮
     - 边类型：--> 组合  ==> 寄存器  ==  CDC
+    - 跨模块边用虚线（-.-> / -.-）+ [跨] 后缀，与 DOT 的 dashed 语义一致
     
     参数:
       rankdir: 图方向 (默认 LR, 另支持 TB/BT/RL)
@@ -661,6 +676,7 @@ def export_risk_mermaid(
     lines.append('  %% → 组合逻辑  ⇒ 寄存器  == CDC 路径')
     if cdc_highlight:
         lines.append('  %% ⚡ CDC 边用双线 == 标注')
+    lines.append('  %% -.-> 虚线 + [跨] = 跨模块边')
     lines.append('  %% ═══════════════════════════════════════════')
     lines.append('')
 
@@ -714,21 +730,21 @@ def export_risk_mermaid(
         cross = _is_cross_module(u, v)
         is_cdc = (u, v) in cdc_edge_pairs
         
+        # P2-1: 跨模块优先级高于线型语义，虚线覆盖（与 DOT 一致）。
         if is_cdc:
-            # CDC 边：双线 + ⚡CDC 标注
             suf = ' [跨]' if cross else ''
-            return f'  {us} == ⚡CDC{vs}{suf}'
+            return f'  {us} {_mermaid_link("==", cross)} ⚡CDC{vs}{suf}'
         if cond:
             suf = ' [跨]' if cross else ''
-            return f'  {us} --> 「{cond}」{vs}{suf}'
+            return f'  {us} {_mermaid_link("-->", cross)} 「{cond}」{vs}{suf}'
         if timing == 'state':
             suf = ' [跨]' if cross else ''
-            return f'  {us} ==> ▶ {vs}{suf}'
+            return f'  {us} {_mermaid_link("==>", cross)} ▶ {vs}{suf}'
         if timing == 'sequential_input':
             suf = ' [跨]' if cross else ''
-            return f'  {us} --> ▶FF {vs}{suf}'
+            return f'  {us} {_mermaid_link("-->", cross)} ▶FF {vs}{suf}'
         suf = ' [跨]' if cross else ''
-        return f'  {us} --> {vs}{suf}'
+        return f'  {us} {_mermaid_link("-->", cross)} {vs}{suf}'
 
     if seq_in:
         lines.append('  %% ── 寄存器输入 ──')
@@ -897,10 +913,12 @@ def export_verify_mermaid(
         cond = (d.get('condition') or '').split('.')[-1][:12]
         timing = d.get('timing', 'combinational')
         cross = _is_cross_module(u, v)
+        # P2-1: 跨模块边统一虚线（与 DOT / risk Mermaid 一致）
+        style = _mermaid_link(style, cross)
         if cond:
             return f'  {us} {style} 「{cond}」{vs}{" [跨]" if cross else ""}'
         if timing == 'state':
-            return f'  {us} ==> ▶ {vs}{" [跨]" if cross else ""}'
+            return f'  {us} {_mermaid_link("==>", cross)} ▶ {vs}{" [跨]" if cross else ""}'
         if timing == 'sequential_input':
             return f'  {us} {style} ▶FF {vs}{" [跨]" if cross else ""}'
         return f'  {us} {style} {vs}{" [跨]" if cross else ""}'

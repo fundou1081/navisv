@@ -37,7 +37,7 @@
 | 需求 | 现状 | 目标 |
 |------|------|------|
 | 改信号前看影响范围 | ✅ risk + verify-map | 已有，保持 |
-| 跨模块路径标注 | ⚠️ DOT 已实现，ELK/Mermaid 未实现 | 补齐 ELK/Mermaid 跨模块虚线标注 |
+| 跨模块路径标注 | ✅ DOT/Mermaid/ELK 均已实现（2026-12-10 P2-1） | 保持；共享 `is_cross_module` 判定 |
 | 条件驱动显式标注 | ✅ 边 condition 已显示 | 保持，加 TRUE/FALSE 分支标签 |
 
 ### 4. SVA / Coverage
@@ -77,9 +77,10 @@
 
 ### 第二轮 (2-3周)
 
-**④ 跨模块路径标注 (P2-1)**
-- 模块边界节点用特殊形状 (e.g. box with double border)
-- 路径跨模块时边用虚线
+**④ 跨模块路径标注 (P2-1) — 已完成 2026-12-10**
+- 模块边界节点用特殊形状 (e.g. box with double border)：DOT 已实现
+- 路径跨模块时边用虚线：DOT / Mermaid（`-.->`，CDC 为 `-.-`）/ ELK（viewer+SVG dashed）全部实现
+- 判定口径统一到 `navisv/path_utils.is_cross_module`，17 项回归见 `tests/test_p21_cross_module.py`
 
 **⑤ 约束 → Coverage 代码生成 (P2-2)**
 - 现状：只有文本建议，`conditions_to_coverage_suggestions()` 尚不存在
@@ -116,7 +117,7 @@
 | CDC 路径列表 | ✅ | ✅ |
 | 时钟扇出统计 | ✅ | ✅ |
 | uncertain 标记 | ✅ | ✅ |
-| 跨模块路径 | ⚠️ | P2-1（DOT 已有，ELK/Mermaid 待补） |
+| 跨模块路径 | ✅ | P2-1 已完成（DOT/Mermaid/ELK 三视图虚线） |
 | 条件 TRUE/FALSE | ✅ | ✅ |
 | Coverage 建议代码 | ❌ | P2-2 |
 | 图自动化 | ✅ | ✅ |

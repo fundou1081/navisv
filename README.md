@@ -278,6 +278,7 @@ navisv risk design.sv --cdc-highlight           # 风险分析图
 | 🔴 红粗线 | 寄存器时钟驱动 |
 | 🟠 橙实线 | 条件控制 |
 | ⚡ 粉红粗线 | CDC 跨时钟域路径（需加 `--cdc-highlight`） |
+| ⚪ 虚线 + 跨模块 / `[跨]` | 跨顶层模块路径（DOT/Mermaid/ELK 三视图一致；优先级高于线型语义） |
 
 ### 实际测试效果
 

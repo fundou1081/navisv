@@ -88,7 +88,7 @@
 | ① uncertain 节点虚线/灰色标注 | **已实现** | `graphviz_exporter.py:356-361`；`elk_viewer.css:268-286`；`elk_exporter.py:338-366` | DOT 用橙色双八边形 + `?`，非虚线灰；ELK 有虚线灰但无 `?`；Mermaid 无标注 |
 | ② 时钟/复位扇出统计 | **已实现** | `clock_stats.py:33-71,115-138` | `--filelist` 失效；复位语义仅近似 |
 | ③ CDC 路径列表 | **已实现** | `cdc_analyzer.py:45-198,252-303` | 同 ② 的 filelist 问题；深度硬编码 10 |
-| ④ 跨模块路径标注 | **部分实现（仅 DOT）** | `graphviz_exporter.py:362-366,390-396` | ELK / Mermaid 无跨模块虚线标注 |
+| ④ 跨模块路径标注 | **已实现（2026-12-10 P2-1 补齐）** | `graphviz_exporter.py` / `elk_exporter.py` / `elk_viewer.js` / `render_svg.py`；`path_utils.is_cross_module` | 无遗留；三视图虚线一致 |
 | ⑤ 约束 → Covergroup 代码生成 | **真待做** | `conditions_to_coverage_suggestions` 全仓不存在；`covergroup_analyzer.py:394,449,456,465,486,494` 只有文本建议 | 需从零实现可粘贴的 covergroup 代码 |
 | ⑥ 边层级标注 | **真待做** | 边标签仅 condition/timing 语义（`graphviz_exporter.py:387`、`elk_exporter.py:425-438`） | 图上边无跳数/路径深度标签 |
 

@@ -42,6 +42,8 @@ from typing import Any, Dict, List, Literal, Optional, Set, Tuple
 
 import networkx as nx
 
+from navisv.path_utils import is_cross_module
+
 ViewType = Literal["dataflow", "controlflow", "modules"]
 
 
@@ -421,6 +423,9 @@ class ElkExporter:
         else:
             color = "#2c3e50"
 
+        # (P2-1) 跨模块边: 与 DOT/Mermaid 共用判定, 供 viewer/SVG/Mermaid 导出画虚线
+        cross_module = is_cross_module(src, tgt)
+
         # 标签: 条件或 timing
         label_text = ""
         if condition:
@@ -430,6 +435,8 @@ class ElkExporter:
             label_text = edge_kind
         elif timing and timing != "unknown":
             label_text = timing
+        # P2-1: 不改 label 文本（保持既有输出逐字节不变），跨模块语义由
+        # properties.cross_module + viewer/SVG/Mermaid 的虚线承载。
 
         elk_edge: Dict[str, Any] = {
             "id": f"e{idx}",
@@ -443,6 +450,7 @@ class ElkExporter:
                 "condition_kind": condition_kind,
                 "condition_signals": condition_signals,
                 "cdc": is_cdc,
+                "cross_module": cross_module,
                 "color": color,
                 "path_count": attrs.get("path_count", 1),
             },

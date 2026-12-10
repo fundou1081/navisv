@@ -91,10 +91,14 @@
           (edge.properties && edge.properties.color) || '#2c3e50';
         const lbl =
           edge.labels && edge.labels[0] ? edge.labels[0].text : '';
+        // (P2-1) 跨模块边画虚线，与 DOT/Mermaid 的 dashed 语义一致
+        const isCross = !!(edge.properties && edge.properties.cross_module);
+        const dash = isCross ? ' stroke-dasharray="6,3"' : '';
         svg +=
-          '<line class="edge" x1="' + sp.x + '" y1="' + sp.y +
+          '<line class="edge' + (isCross ? ' cross-module' : '') + '" x1="' + sp.x + '" y1="' + sp.y +
           '" x2="' + tp.x + '" y2="' + tp.y +
           '" stroke="' + color + '" stroke-width="1.8" marker-end="url(#arr)"' +
+          dash +
           ' data-edge-id="' + edge.id + '"/>';
         if (lbl) {
           const mx = (sp.x + tp.x) / 2;
@@ -193,7 +197,7 @@
       // (Stage 13) 加 emoji 到 legend
       svg += '<g class="legend" transform="translate(' + (off + 10) + ',' + (off + 10) + ')">';
       svg +=
-        '<rect x="0" y="0" width="190" height="118" fill="white"' +
+        '<rect x="0" y="0" width="190" height="134" fill="white"' +
         ' stroke="#bdc3c7" rx="4" opacity="0.95"/>';
       svg += '<text class="legend-title" x="10" y="18">Legend</text>';
       // State
@@ -221,6 +225,11 @@
         '<line x1="10" y1="108" x2="24" y2="108" stroke="#16a085"' +
         ' stroke-width="2"/>' +
         '<text class="legend-text" x="30" y="111">AlwaysFF</text>';
+      // (P2-1) 跨模块边（虚线）
+      svg +=
+        '<line x1="10" y1="124" x2="24" y2="124" stroke="#7f8c8d"' +
+        ' stroke-width="2" stroke-dasharray="6,3"/>' +
+        '<text class="legend-text" x="30" y="127">跨模块 (dashed)</text>';
       svg += '</g>';
 
       svg += '</g>';  // close #graph-view
@@ -428,7 +437,9 @@
       if (!idMap[srcNode] || !idMap[tgtNode]) return;
       const lbl = e.labels && e.labels[0] ? e.labels[0].text : '';
       const isCdc = e.properties && e.properties.cdc;
-      const arrow = isCdc ? '==>' : '-->';
+      const isCross = e.properties && e.properties.cross_module;
+      // (P2-1) 跨模块边用虚线 -.->，与 DOT/Mermaid 导出一致
+      const arrow = isCross ? '-.->' : (isCdc ? '==>' : '-->');
       const comment = lbl ? '|' + lbl.replace(/\|/g, '/') + '|' : '';
       lines.push('  ' + idMap[srcNode] + ' ' + arrow + comment + ' ' + idMap[tgtNode]);
     });
@@ -1169,6 +1180,7 @@
             'Control signals: ' +
             ((p.condition_signals || []).join(', ') || '(none)') + '\n' +
             'CDC: ' + (p.cdc ? 'YES' : 'no') + '\n' +
+            'Cross-module: ' + (p.cross_module ? 'YES (跨模块)' : 'no') + '\n' +
             'Path count: ' + (p.path_count || 1);
         }
       });
@@ -1324,6 +1336,7 @@
     const ctrl = (p.condition_signals || []).join(', ') || '(none)';
     html += propRow('Control signals', ctrl);
     html += propRow('CDC', p.cdc ? 'YES (跨时钟域)' : 'no');
+    html += propRow('Cross-module', p.cross_module ? 'YES (跨模块)' : 'no');
     html += propRow('Path count', p.path_count || 1);
     if (p.color) html += propRow('Color', p.color);
     html += '</table>';
