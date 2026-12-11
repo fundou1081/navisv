@@ -2,8 +2,9 @@
 
 > 本树同时承担**计划**与**进度追踪**：每推进一个节点就更新状态、验收命令与证据。
 > 状态：`[ ]` 未开始 · `[~]` 进行中 · `[x]` 已完成并通过验收 · `[!]` 阻塞。
-> 约定：所有节点只做本地修改与验证，**不自动 commit / push**。
-> 两部分：第一部分 R 树（gpgpum 真实语料修复，已完成）；第二部分 A 树（架构优化，2026-12-08 起）。
+> 约定（2026-12-10 用户更新，覆盖早期约定）：所有节点只做本地修改与验证，**改完即 commit**；push 需用户单独授权。
+> 四部分：第一部分 R 树（gpgpum 真实语料修复，已完成）；第二部分 A 树（架构优化，2026-12-08 起）；
+> 第三部分 P 树（旧需求清单收尾）；第四部分 X 树（范围裁剪与后续聚焦，2026-12-11 起）。
 
 ---
 
@@ -184,19 +185,101 @@
     四件套 + `check_command_surface.py` + `check_graph_fingerprint.py` + 真实语料均 rc=0；
     `git diff --check` 干净。
 
-- [ ] **P2-2 约束 → Covergroup 代码生成**（待做）
-- [ ] **P2-4 边上标注路径层级/跳数**（待做）
+- [ ] **P2-2 约束 → Covergroup 代码生成**（下一步，用户 2026-12-11 确认）
+- [ ] **P2-4 边上标注路径层级/跳数**（排在 P2-2 之后）
+  - 2026-12-11 范围调整：用户决定可视化层整体移除，故 P2-4 的"图上边标签"实现载体需在
+    V 树执行时重新确定（保留结构化数据里的层级/跳数字段，还是改由文本/JSON 输出承载），
+    见第四部分 X0.4；此节点本身仍要做，不随可视化层取消。
 
-### 明确不做（评审结论，写入计划防止回潮）
+### 明确不做（评审结论 + 用户决策，写入计划防止回潮）
 
 1. 不把 risk / cdc / coverage 结果整体持久化缓存：key 不含分析器版本与参数，陈旧契约结论比慢更糟。
 2. 不先并行化 / 上原生扩展：先修邻接索引（差 5 个数量级），再评估原生方案。
 3. 不把 6+ 套信号路径解析入口合并成单一 `resolve_path()`：返回契约不同，合并会抹平 ambiguous/unknown 语义。
+4. **不做 RTL diff（原 P3-1）**：用户 2026-12-11 决策，从 `docs/NEXT_PLAN.md` 第三轮移除，后续不排期。
+5. **不做 CDC 安全级别评分（原待讨论项）**：CDC 整体移除，讨论项作废。
+
+---
+
+## 第四部分：范围裁剪与后续聚焦（2026-12-11 起，用户决策）
+
+> 用户 2026-12-11 决策：**可视化层彻底移除、CDC 移除、RTL diff 不做**；
+> 之后聚焦 **P2-2 → P2-4 → 时序相关内容**。
+> 本轮只做**标记与只读勘察**，代码一律不动；V/C 两树为"已标记/待执行"，执行需另行指令。
+> 影响范围来自 2026-12-11 只读勘察（very thorough），下列行号为当时快照，执行前需复核。
+
+- [x] **X0 决策固化与边界勘察**（本轮完成）
+  - [x] X0.1 可视化层边界：CLI 3 条命令（`dot` / `mermaid` / `elk`）+ 顶层 `--format` 的
+    `dot|mermaid|all` 取值；专用模块 8 个；专门测试 411 项；命令基线 30 条需联动改。
+  - [x] X0.2 CDC 边界：`cdc` 命令 + `eco --mode cdc` + 各命令的 `--cdc-highlight`；
+    纯 CDC 实现集中在 `cdc_analyzer.py`，但 `eco_analyzer.py` 与时序共用单文件。
+  - [x] X0.3 **关键边界：CDC 移除 ≠ 时序移除**。`clock-stats`、`contracts.py` 的
+    `CLOCK_EDGE_KINDS/RESET_EDGE_KINDS/TIMING_EDGE_KINDS`、`timing`/`fanout`/`temporal`/
+    `sva-align`、`path_tracer.cross_clock*`、真实语料的 `CLOCK_FIXTURE` 与 P1-3 探针均属时序，保留。
+  - [x] X0.4 P2-4 的载体待定：可视化移除后，"边层级/跳数标注"改由文本/JSON 承载还是保留
+    结构化字段，在 P2-2 完成后与用户确认；不影响 P2-4 本身要做。
+  - 本轮不改 README / CLAIMS / 测试台账：避免"代码未动而文档先声称已移除"；统一在 V/C 执行时更新。
+
+- [ ] **V 树：可视化层彻底移除**（已标记，待执行；预计影响面最大）
+  - [ ] V1 CLI 表面：`cli.py` 的 `dot`(519-532) / `mermaid`(534-547) / `elk`(549-568) 注册与
+    dispatch(784-789)、handler `run_dot`(1038) / `run_mermaid`(1104) / `run_elk`(1161)；
+    顶层 `--format` 的 `choices`(440-441)、`_resolve_format`(1589)、`_write_multi_output`(1603)。
+  - [ ] V2 专用模块：`graphviz_exporter.py` / `elk_exporter.py` / `elk_html_template.py` /
+    `data/elk_viewer.js|css|elk.bundled.js` / `tools/elk_layout.py` / `tools/render_svg.py` /
+    `tools/run_elk.js`；以及 `DesignGraph.export_to_dot/export_to_svg`、`risk_analyzer` 与
+    `verify_mapper` 的 `export_*_dot/mermaid`、`call_graph`/`uvm_tb` 的 `to_dot/to_mermaid`。
+  - [ ] V3 测试：专门可视化 411 项——`test_elk_viewer`(246) / `test_elk_exporter`(98) /
+    `test_render_svg`(31) / `test_cli_elk`(14) / `test_p21_cross_module`(17) /
+    `test_a4_dot_export`(5)；混合文件另有 `test_navisv` 3、`test_contract_c5` ~6、
+    `test_contract_c4` 2、`test_contract_c6` 1、`test_contract_c8` 1、`test_output_contract` 4、
+    `test_uvm_tb` 2 需逐项拆改。
+  - [ ] V4 基线：`docs/command_surface_baseline.json` / `command_tiers.json`（30→N，
+    view 层 `dot/elk/mermaid/risk`）、`check_command_surface.py`(33-50,149-155)、
+    `check_completion.py`(33-39)、`test_capabilities.py`(64-69)、`test_contract_c8.py`(26-33)、
+    README 测试台账(1250,1254)。
+  - [ ] V5 **复用耦合（最高风险）**：`graphviz_exporter.py` 同时被 `run_temporal` /
+    `run_sva_align` / `run_verify_map` / `run_risk` 的输出路径调用，`--format dot|mermaid|all`
+    是这四条**保留命令**的共用开关；`_get_cdc_edge_pairs/_get_cdc_node_set` 也被
+    `run_temporal`/`run_risk` 直接 import。移除时须逐条替换输出路径，不能整文件删除了事。
+    `path_utils.is_cross_module` 是共享判定（非可视化专属），保留。
+  - [ ] V6 文档：README §2.5/§交互式可视化整节、`docs/ELKJS_PLAN.md` / `ELKJS_SPEC.md`
+    两份整篇可视化文档，以及 STATUS_AUDIT / DEVELOPMENT_CHECKLIST / GETTING_STARTED 等引用。
+
+- [ ] **C 树：CDC 移除**（已标记，待执行；与 V 树 V5 有交叉，建议 V 后 C 或合并处理）
+  - [ ] C1 `cdc` 命令：`cli.py`(671-679, dispatch 808-810) + `cdc_analyzer.py`(302 行，纯 CDC，
+    含 `CDCPath/CDCReport/CDCAnalyzer/run_cdc/_cdc_to_dict`)。
+  - [ ] C2 `eco --mode cdc`：`cli.py`(690-701) + `eco_analyzer.py` 的 `CDCPath:58` /
+    `CDCImpactReport:72` / `CDCDeltaAnalyzer:301-337` / `_cdc_delta_to_dict:380-400` /
+    `_run_cdc_mode:472-491` / `_format_cdc_impact:537-566`；**impact 模式与 `test_eco_contract` 3 项保留**，
+    不得整文件删除。
+  - [ ] C3 `--cdc-highlight`：`dot/mermaid/elk/temporal/risk` 五处开关及高亮实现，
+    `graphviz_exporter` / `elk_exporter` / `elk_html_template` / viewer js|css 的 cdc 痕迹；
+    与 V 树重叠部分在 V 阶段一起处理。
+  - [ ] C4 测试/门禁：`test_contract_cdc_clock.py` 4 项用一条 parametrize 把 `cdc` 与
+    `clock-stats` 绑定，须拆开保留 clock 的 2 项；`test_a4_report_split.py` 2 项锁定 timing
+    Markdown 的 `## CDC Risks` 段；`test_a3_runtime.py` 2 项、`check_command_surface.py`(86-102)、
+    `check_real_corpus.py`(30,152,157-162) 均硬编码 cdc，需改。
+  - [ ] C5 **耦合保留项**：`report_formatters.py` 单文件同时生成 timing 报告主体与 CDC Risks 段
+    （只删后者，sha256 基线需重锁）；`path_tracer.py` 的 `cross_clock*` 属时序，保留；
+    `examples/04_fanout_analysis.py` 的 CDC 打印需改。
+
+- [x] **X1 后续聚焦顺序**（用户 2026-12-11 确认）
+  - 顺序：`P2-2 约束 → Covergroup 代码生成` → `P2-4 边层级/跳数标注` → 时序相关内容。
+  - 时序具体内容待用户细化；已知候选（来自 NEXT_PLAN）为长组合链层级量化、高扇出量化增强，
+    但须先完成 V/C 裁剪后再定范围，避免在不确定的命令面上做增强。
+
+- [ ] **X2 执行后统一同步**（V/C 执行完才做，本轮不做）
+  - 全量测试数从 886 下调并逐项核对；README / CLAIMS / KNOWN_LIMITATIONS / COMPLETION_RECORD /
+    `test_f4_cleanup.py` / `test_contract_c8.py` 的文档断言统一更新；重跑四件套 + 命令面 +
+    指纹 + gpgpum 真实语料（真实语料脚本的 `QUICK_COMMANDS` 须先适配）。
 
 ---
 
 ## 更新日志
 
+- 2026-12-11 09:2x：用户决策「可视化层彻底移除、CDC 移除、diff 不做；后续做 P2-2/P2-4/时序」。
+  本轮仅标记：第三部分标记 P2-2/P2-4 顺序与不做项；新增第四部分 X 树（X0 边界勘察完成，
+  V/C 两树待执行，X1 顺序确认，X2 执行后同步待做）。**未改任何功能代码**。
 - 2026-12-07 22:43：建树。R0 完成，R1–R7 待开始。
 - 2026-12-07 23:0x：R1–R6 全部修复并各自回归；R4 期间发现并修复 filelist 缓存串设计。
 - 2026-12-07 23:1x：R7 验收通过（832 passed、真实语料 `--expect-fixed` rc=0），状态同步完成。
