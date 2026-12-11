@@ -19,7 +19,7 @@
 | 全量测试 | **896 passed** |
 | 门禁 | `check_all` / `check_completion` / `check_command_surface` / `check_graph_fingerprint` / gpgpum `check_real_corpus --expect-fixed` 全部 rc=0；`git diff --check` 干净 |
 | 工作树 | 干净 |
-| 本地 vs origin | 本地 `main` 领先 **4** 个提交未 push：`a485ed7`(P2-1) / `8d2d379`(范围标记) / `a04eadb`(P2-4) / `d4aaa73`(计划重整) |
+| 本地 vs origin | 本地有未 push 的提交（以 `git log --oneline origin/main..main` 为准；push 需用户授权） |
 | 测试环境 | 必须用 `/Users/fundou/miniconda3/bin/python3.11`（默认 python3 3.13 无 pytest） |
 
 ## 1.2 待办顺序（用户 2026-12-11 确认）
