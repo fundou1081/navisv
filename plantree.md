@@ -185,11 +185,18 @@
     四件套 + `check_command_surface.py` + `check_graph_fingerprint.py` + 真实语料均 rc=0；
     `git diff --check` 干净。
 
-- [ ] **P2-2 约束 → Covergroup 代码生成**（下一步，用户 2026-12-11 确认）
-- [ ] **P2-4 边上标注路径层级/跳数**（排在 P2-2 之后）
-  - 2026-12-11 范围调整：用户决定可视化层整体移除，故 P2-4 的"图上边标签"实现载体需在
-    V 树执行时重新确定（保留结构化数据里的层级/跳数字段，还是改由文本/JSON 输出承载），
-    见第四部分 X0.4；此节点本身仍要做，不随可视化层取消。
+- [ ] **P2-2 约束 → Covergroup 代码生成**（用户改为 P2-4 之后，见下方顺序调整）
+- [x] **P2-4 路径层级/跳数标注**（2026-12-11 完成；用户把顺序提前到 P2-2 之前）
+  - 载体（因可视化层移除而定）：**文本 + JSON，不依赖图**。落点 `path_tracer.py` 两个 builder，
+    覆盖 `trace` / `batch-trace`；不与 V/C 树冲突。
+  - [x] P2-4.1 逐边 `edge.hop_index`（1-based，进入该节点的第几条边；起点为 None），
+    两个 builder（图路径 `_build_trace_result` / netlist fallback `_build_trace_from_netlist`）同口径。
+  - [x] P2-4.2 路径级 `summary.hops`（边数 = 节点数-1），与 `summary.path_length`（节点数）并列；
+    not_found / netlist-not-found / batch 全部字段一致，缺字段时 CLI 有兼容回退。
+  - [x] P2-4.3 文本输出：`trace` 路径逐跳 `name[hop=N]` + 头部 `路径 (N 跳)` + `跳数/节点数` 行；
+    `batch-trace` 每路径 `hops=N`。
+  - [x] P2-4.4 口径显式化：hop=边数、path_length=节点数，修正 README 两处把 `len(path)` 称"跳"的旧口径。
+  - 证据：`tests/test_p24_path_hops.py` 10 项；全量 **896 passed**（886+10）；门禁见更新日志。
 
 ### 明确不做（评审结论 + 用户决策，写入计划防止回潮）
 
@@ -216,9 +223,10 @@
   - [x] X0.3 **关键边界：CDC 移除 ≠ 时序移除**。`clock-stats`、`contracts.py` 的
     `CLOCK_EDGE_KINDS/RESET_EDGE_KINDS/TIMING_EDGE_KINDS`、`timing`/`fanout`/`temporal`/
     `sva-align`、`path_tracer.cross_clock*`、真实语料的 `CLOCK_FIXTURE` 与 P1-3 探针均属时序，保留。
-  - [x] X0.4 P2-4 的载体待定：可视化移除后，"边层级/跳数标注"改由文本/JSON 承载还是保留
-    结构化字段，在 P2-2 完成后与用户确认；不影响 P2-4 本身要做。
+  - [x] X0.4 P2-4 载体**已定**：用户未指定，按"可视化移除"前提取合理默认——文本 + JSON，
+    落 `path_tracer.py` 两个 builder，不依赖图；已在 P2-4 实现并验收。
   - 本轮不改 README / CLAIMS / 测试台账：避免"代码未动而文档先声称已移除"；统一在 V/C 执行时更新。
+    （P2-4 为保持口径一致，单独修正了 README 两处旧"跳"口径示例，与 V/C 无关。）
 
 - [ ] **V 树：可视化层彻底移除**（已标记，待执行；预计影响面最大）
   - [ ] V1 CLI 表面：`cli.py` 的 `dot`(519-532) / `mermaid`(534-547) / `elk`(549-568) 注册与
@@ -263,8 +271,9 @@
     （只删后者，sha256 基线需重锁）；`path_tracer.py` 的 `cross_clock*` 属时序，保留；
     `examples/04_fanout_analysis.py` 的 CDC 打印需改。
 
-- [x] **X1 后续聚焦顺序**（用户 2026-12-11 确认）
-  - 顺序：`P2-2 约束 → Covergroup 代码生成` → `P2-4 边层级/跳数标注` → 时序相关内容。
+- [x] **X1 后续聚焦顺序**（用户 2026-12-11 确认；当日用户把 P2-4 提前）
+  - 顺序（已调整）：`P2-4 边层级/跳数标注`（已完成）→ `P2-2 约束 → Covergroup 代码生成`（下一步）
+    → 时序相关内容。
   - 时序具体内容待用户细化；已知候选（来自 NEXT_PLAN）为长组合链层级量化、高扇出量化增强，
     但须先完成 V/C 裁剪后再定范围，避免在不确定的命令面上做增强。
 
@@ -280,6 +289,10 @@
 - 2026-12-11 09:2x：用户决策「可视化层彻底移除、CDC 移除、diff 不做；后续做 P2-2/P2-4/时序」。
   本轮仅标记：第三部分标记 P2-2/P2-4 顺序与不做项；新增第四部分 X 树（X0 边界勘察完成，
   V/C 两树待执行，X1 顺序确认，X2 执行后同步待做）。**未改任何功能代码**。
+- 2026-12-11 09:3x：用户指令「先做 2-4」。P2-4 完成：逐边 `edge.hop_index` + 路径 `summary.hops`
+  落到 `path_tracer.py` 两个 builder（trace/batch-trace 的 JSON + 文本），载体为文本/JSON 不依赖图；
+  显式区分 hops（边数）与 path_length（节点数），修正 README 两处旧"跳"口径。
+  新增 `test_p24_path_hops.py`（10 项）；全量 **896 passed**；四件套 + 命令面 + 指纹 + 真实语料均 rc=0。
 - 2026-12-07 22:43：建树。R0 完成，R1–R7 待开始。
 - 2026-12-07 23:0x：R1–R6 全部修复并各自回归；R4 期间发现并修复 filelist 缓存串设计。
 - 2026-12-07 23:1x：R7 验收通过（832 passed、真实语料 `--expect-fixed` rc=0），状态同步完成。

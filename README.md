@@ -705,7 +705,8 @@ with tempfile.TemporaryDirectory() as od:
 
     # 路径追踪: UART RX → FIFO
     r = dg.trace_full_path('uart.cio_rx_i', 'uart.uart_core.rx_fifo_data')
-    print(f'status={r["status"]} path={len(r["path"])} 跳')  # found, 15 跳
+    # P2-4: hops=边数(15)，path_length=节点数(16)；逐边跳序见每个节点的 edge.hop_index
+    print(f'status={r["status"]} hops={r["summary"]["hops"]} nodes={r["summary"]["path_length"]}')
 ```
 
 > 完整示例见 `examples/opentitan_example.md`（本机 OpenTitan 语料不在发布物中，数字见 [CLAIMS.md](docs/CLAIMS.md)）
@@ -728,7 +729,8 @@ ca = dd._covergroup_analyzer
 # 1. 信号分析
 loads = dg.get_loads('e2e_coverage_demo.data_in')  # 3 个负载（fixture 实测）
 r = dg.trace_path('e2e_coverage_demo.data_in', 'e2e_coverage_demo.data_out')
-print(f'路径: {r["success"]} hops={len(r["path"])}')  # True, 7 跳（fixture 实测）
+print(f'路径: {r["success"]} nodes={len(r["path"])}')  # True, 7 节点（fixture 实测）
+# 注：trace_path 是节点序列，长度为节点数；trace_full_path 的 summary.hops 才是边数。
 
 # 2. 约束分析
 for cls in cg.get_classes():
@@ -1042,7 +1044,7 @@ svg = render_svg(positioned, title='my design', subtitle='...')
 ```bash
 # 信号分析
 navisv info design.sv top.clk                    # 信号完整信息
-navisv trace design.sv src dst                   # 路径追踪
+navisv trace design.sv src dst                   # 路径追踪（输出逐跳 hop_index + summary.hops 边数）
 navisv fanout design.sv top.clk                  # fan-out 分析
 navisv fanin-cone design.sv top.reg              # fan-in 锥
 navisv timing design.sv                          # 时序报告

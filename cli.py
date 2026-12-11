@@ -865,8 +865,18 @@ def run_trace(args):
             print(format_cli_json(args, result))
         else:
             if result['success']:
-                print(f"\n路径: {' → '.join([n['signal'].split('.')[-1] for n in result['path']])}")
+                # P2-4: 逐跳标注。hop_index 是进入该节点的边序号（1-based），起点节点无入边。
+                hops = result['summary'].get('hops')
+                if hops is None:  # 兼容旧缓存/旧对象缺字段
+                    hops = max(0, len(result['path']) - 1)
+                segments = []
+                for n in result['path']:
+                    name = n['signal'].split('.')[-1]
+                    hop = (n.get('edge') or {}).get('hop_index')
+                    segments.append(f"{name}[hop={hop}]" if hop is not None else name)
+                print(f"\n路径 ({hops} 跳): {' → '.join(segments)}")
                 print(f"成功: ✅")
+                print(f"跳数 (边数): {hops}  |  节点数: {result['summary'].get('path_length', len(result['path']))}")
                 print(f"寄存器数: {result['summary'].get('register_count', 0)}")
                 print(f"跨时钟域: {result['summary'].get('cross_clock', False)}")
                 conf = result['summary'].get('path_confidence', {})
@@ -914,7 +924,10 @@ def run_batch_trace(args):
                 dst_short = p['to'].split('.')[-1]
                 if p['success']:
                     conf = p['summary'].get('path_confidence', {}).get('score', '?')
-                    print(f"  {status} {src_short} → {dst_short} (conf={conf})")
+                    hops = p['summary'].get('hops')
+                    if hops is None:
+                        hops = max(0, len(p.get('path', [])) - 1)
+                    print(f"  {status} {src_short} → {dst_short} (conf={conf}, hops={hops})")
                 else:
                     print(f"  {status} {src_short} → {dst_short}")
 

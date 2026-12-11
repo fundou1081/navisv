@@ -126,7 +126,8 @@ class PathTracer:
                             'from': upstream_signal,
                             'relation': 'drives',
                             'timing': 'sequential_input',
-                            'edge_kind': 'PosEdge'
+                            'edge_kind': 'PosEdge',
+                            'hop_index': int  # P2-4: 进入该节点是第几条边（1-based），起点为 None
                         }
                     }
                 ],
@@ -135,7 +136,8 @@ class PathTracer:
                     'cross_clock': bool,
                     'register_count': int,
                     'clocks': [list],
-                    'path_length': int
+                    'path_length': int,  # 节点数
+                    'hops': int          # P2-4: 边数 = path_length - 1
                 }
             }
         """
@@ -192,6 +194,7 @@ class PathTracer:
                 'register_count': 0,
                 'clocks': [],
                 'path_length': 0,
+                'hops': 0,
                 'path_confidence': {'score': 0.0, 'details': {}}
             }
         }
@@ -277,11 +280,15 @@ class PathTracer:
                         location = f"{file_name}:{line}:{col}"
 
             # 获取边的信息 (从上一个节点到这个节点)
-            edge_info = {'from': None, 'relation': None, 'timing': None, 'edge_kind': None}
+            # P2-4: hop_index = 进入该节点的第几条边（1-based）；起点节点无入边，为 None。
+            edge_info = {'from': None, 'relation': None, 'timing': None,
+                         'edge_kind': None, 'hop_index': None}
             driving_condition = None
             driving_kind = None
 
             if i > 0:
+                # hop 是路径相对属性：无论边是否能在图中找到，序号都按位置递增。
+                edge_info['hop_index'] = i
                 prev_signal = path[i - 1]
                 if self._graph.has_edge(prev_signal, signal):
                     edge_data = self._graph.get_edge_data(prev_signal, signal)
@@ -293,7 +300,8 @@ class PathTracer:
                             'from': prev_signal,
                             'relation': edge_attrs.get('relation'),
                             'timing': edge_attrs.get('timing'),
-                            'edge_kind': edge_attrs.get('edge_kind')
+                            'edge_kind': edge_attrs.get('edge_kind'),
+                            'hop_index': i
                         }
                         driving_condition = edge_attrs.get('condition')
                         driving_kind = edge_attrs.get('condition_kind')
@@ -332,6 +340,8 @@ class PathTracer:
                 'register_count': register_count,
                 'clocks': list(clocks_seen),
                 'path_length': len(path_info),
+                # P2-4: hops = 边数 = 节点数 - 1；与 path_length（节点数）区分。
+                'hops': max(0, len(path_info) - 1),
                 'path_confidence': path_confidence
             }
         }
@@ -476,7 +486,8 @@ class PathTracer:
                 'error': 'no path found in netlist output',
                 'result': None,
                 'path': [],
-                'summary': {'reset_safe': False, 'cross_clock': False, 'register_count': 0, 'clocks': [], 'path_length': 0}
+                'summary': {'reset_safe': False, 'cross_clock': False, 'register_count': 0,
+                            'clocks': [], 'path_length': 0, 'hops': 0}
             }
 
         # 构建路径信息
@@ -536,11 +547,14 @@ class PathTracer:
                     if line_num:
                         location = f"{file_name}:{line_num}:{col}"
 
-            edge_info = {'from': None, 'relation': 'drives', 'timing': None, 'edge_kind': None}
+            edge_info = {'from': None, 'relation': 'drives', 'timing': None,
+                         'edge_kind': None, 'hop_index': None}
             driving_condition = None
             driving_kind = None
 
             if i > 0:
+                # 与 _build_trace_result 同口径：hop_index 按位置递增，起点为 None。
+                edge_info['hop_index'] = i
                 prev_signal = path_signals[i - 1]
                 edge_info['from'] = prev_signal
                 edge_info['timing'] = 'sequential_input' if is_register else 'combinational'
@@ -567,7 +581,8 @@ class PathTracer:
             'summary': {
                 'reset_safe': reset_safe, 'cross_clock': cross_clock,
                 'register_count': register_count, 'clocks': list(clocks_seen),
-                'path_length': len(path_info)
+                'path_length': len(path_info),
+                'hops': max(0, len(path_info) - 1)
             }
         }
 
