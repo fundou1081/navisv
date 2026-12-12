@@ -222,14 +222,3 @@ class TestSequenceDriver:
 
 class TestGraphExport:
     """图导出"""
-
-    def test_to_dot(self, uvm):
-        dot = uvm.to_dot()
-        assert 'digraph' in dot
-        assert 'my_env' in dot
-        assert 'my_driver' in dot
-
-    def test_to_mermaid(self, uvm):
-        mermaid = uvm.to_mermaid()
-        assert 'graph' in mermaid
-        assert 'my_env' in mermaid

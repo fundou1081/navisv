@@ -1,7 +1,7 @@
 """A1.2 回归：--json 是顶层输出契约开关，优先于 --format。
 
---json 下 stdout 必须是单个合法 envelope，任何 dot/mermaid/all 组合
-都不能让裸图文本污染 stdout。无 slang 时整模块跳过。
+可视化层移除后 --format 只接受 text/json；本测试锁定 --json 下
+stdout 始终是单个合法 envelope，不含裸文本。
 """
 import json
 import os
@@ -34,8 +34,6 @@ DESIGN = """module out_top (
 endmodule
 """
 
-BARE_GRAPH_PREFIXES = ('digraph', 'graph G', 'flowchart', 'graph TD', 'subgraph')
-
 
 def _run(*argv):
     env = dict(os.environ)
@@ -47,32 +45,20 @@ def _run(*argv):
     )
 
 
-@pytest.mark.parametrize('fmt', ['dot', 'mermaid', 'all'])
-def test_json_wins_over_format(tmp_path, fmt):
+def test_json_wins_over_format(tmp_path):
     sv = tmp_path / 'design.sv'
     sv.write_text(DESIGN, encoding='utf-8')
-
-    p = _run('--json', '--format', fmt, 'risk', str(sv))
+    p = _run('--json', '--format', 'json', 'risk', str(sv))
     assert p.returncode == 0, p.stderr[:600]
-
-    envelope = json.loads(p.stdout)
-    assert envelope['ok'] is True
-    assert envelope['op'] == 'risk'
-    assert isinstance(envelope['result'], dict)
-
-    for line in p.stdout.splitlines():
-        assert not line.startswith(BARE_GRAPH_PREFIXES), (
-            f'裸图文本污染了 --json stdout: {line[:80]}'
-        )
+    env = json.loads(p.stdout)
+    assert env['ok'] is True
+    assert env['op'] == 'risk'
+    assert isinstance(env['result'], dict)
 
 
-def test_text_format_still_emits_graph(tmp_path):
-    """没有 --json 时，--format dot 仍应能输出图（保留原有文本能力）。"""
+def test_text_format_still_emits_human_report(tmp_path):
     sv = tmp_path / 'design.sv'
     sv.write_text(DESIGN, encoding='utf-8')
-
-    p = _run('--format', 'dot', 'risk', str(sv))
+    p = _run('--format', 'text', 'risk', str(sv))
     assert p.returncode == 0, p.stderr[:600]
-    assert any(
-        line.startswith('digraph') for line in p.stdout.splitlines()
-    ), p.stdout[:400]
+    assert '信号风险' in p.stdout

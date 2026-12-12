@@ -37,13 +37,13 @@ def test_a41_report_output_unchanged():
     full = format_timing_markdown(data)
     no_cdc = format_timing_markdown({**data, 'cross_clock_paths': []})
     assert hashlib.sha256(full.encode()).hexdigest() == (
-        'a3edbb1e165cebd54764f683ff4fe1057f5dfbf62d0f3ca4ffbe518ab1999d59'
+        'f298c22e5cf0b911fc8a30b82d9045cd889a11c8bb6c5aed3635dc1487f1a60b'
     )
     assert hashlib.sha256(no_cdc.encode()).hexdigest() == (
         '687ebce810ff361cdd9f1bc9cbc69b13c31685fdecdb426d23cc5318199beaca'
     )
-    assert '# Timing Report' in full and '## CDC Risks' in full
-    assert '## CDC Risks' not in no_cdc
+    assert '# Timing Report' in full and '## Cross-Clock Domain Paths' in full
+    assert '## Cross-Clock Domain Paths' not in no_cdc
 
 
 def test_a41_design_graph_keeps_compat_entry():

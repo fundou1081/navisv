@@ -13,7 +13,6 @@ import pytest
 from navisv import DesignGraph
 from navisv.contracts import PATH_MODES
 from navisv.graph.eco_analyzer import Change
-from navisv.graph.graphviz_exporter import dot_export_metadata
 from navisv.graph.path_tracer import PathTracer
 from navisv.graph.verify_mapper import SignalVerifyStatus, VerifyReport, export_verify_json
 
@@ -69,49 +68,7 @@ class TestPathMode:
         assert traced['status'] == 'found'
 
 
-class TestViewScope:
-    def test_dot_json_declares_coverage(self):
-        proc, parsed = _run('--json', 'dot', str(COUNTER))
-        assert proc.returncode == 0, proc.stderr
-        assert parsed['scope']['mode'] == 'bounded-view'
-        assert parsed['scope']['truncated'] is False
-        assert parsed['scope']['coverage']['total_nodes'] >= 1
-        assert parsed['result']['content'].startswith('digraph')
-
-    def test_metadata_detects_truncation(self):
-        graph = nx.MultiDiGraph()
-        for i in range(12):
-            graph.add_edge(f'top.n{i}', f'top.n{(i + 1) % 12}')
-        meta = dot_export_metadata(DesignGraph(graph), max_nodes=5, max_edges=3)
-        assert meta['truncated'] is True
-        assert meta['coverage']['checked_nodes'] == 5
-        assert meta['coverage']['total_nodes'] == 12
-        assert 'node limit 5' in meta['truncation_reason']
-
-
 class TestReadOnlySafety:
-    def test_output_cannot_overwrite_input(self, tmp_path):
-        target = tmp_path / 'design.sv'
-        target.write_text('module design; endmodule\n')
-        proc, parsed = _run('--json', 'dot', str(target), '-o', str(target))
-        assert proc.returncode == 1
-        assert parsed['errors'][0]['error_code'] == 'E_INVALID_REQUEST'
-        assert target.read_text() == 'module design; endmodule\n'
-
-    def test_dry_run_does_not_write(self, tmp_path):
-        out = tmp_path / 'risk.dot'
-        proc, _ = _run('--json', 'dot', str(COUNTER), '-o', str(out), '--dry-run')
-        assert proc.returncode == 0, proc.stderr
-        assert '[dry-run]' in (proc.stdout + proc.stderr)
-        assert not out.exists()
-
-    def test_unknown_extension_rejected(self, tmp_path):
-        out = tmp_path / 'risk.exe'
-        proc, parsed = _run('--json', 'dot', str(COUNTER), '-o', str(out))
-        assert proc.returncode == 1
-        assert parsed['errors'][0]['error_code'] == 'E_INVALID_REQUEST'
-        assert not out.exists()
-
     def test_readonly_command_leaves_source_dir_untouched(self, tmp_path):
         src_dir = tmp_path / 'src'
         src_dir.mkdir()
@@ -148,12 +105,3 @@ class TestHintNotConclusion:
     def test_eco_module_guess_is_flagged(self):
         change = Change('a.x', 'x', 'new', '', 'y', 'top:1', 'top', module_guessed=True)
         assert change.module_guessed is True
-
-    def test_elk_non_dataflow_view_declares_semantics(self, tmp_path):
-        out = tmp_path / 'view.json'
-        proc, _ = _run(
-            '--json', 'elk', str(COUNTER), '--view', 'controlflow', '-o', str(out),
-        )
-        assert proc.returncode == 0, proc.stderr
-        data = json.loads(out.read_text())
-        assert 'dataflow-reuse' in data['result']['properties']['view_semantics']

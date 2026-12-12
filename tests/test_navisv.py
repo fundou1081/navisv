@@ -349,40 +349,6 @@ class TestFanCones:
             assert analysis is not None
 
 
-class TestVisualization:
-    """可视化导出测试"""
-    
-    @pytest.fixture
-    def dg(self, uart_rtl):
-        with tempfile.TemporaryDirectory(prefix='navisv_test_') as output_dir:
-            dd = DesignDriver([uart_rtl.controller], output_dir=output_dir)
-            dd.build()
-            yield dd.design_graph
-    
-    def test_export_to_dot(self, dg):
-        """测试 DOT 导出"""
-        dot = dg.export_to_dot()
-        assert dot is not None
-        assert 'digraph' in dot
-        assert 'rankdir' in dot
-    
-    def test_export_to_dot_with_subgraph(self, dg):
-        """测试带子图过滤的 DOT 导出"""
-        dot = dg.export_to_dot(subgraph='uart_controller.uart_tx.*')
-        assert dot is not None
-        assert 'digraph' in dot
-    
-    def test_export_to_svg(self):
-        """测试 SVG 导出 (用小文件，避免 dot 超时)"""
-        with tempfile.TemporaryDirectory(prefix='navisv_test_') as output_dir:
-            dd = DesignDriver([TEST_SIGNAL_ATTRS], output_dir=output_dir)
-            dd.build()
-            svg_path = os.path.join(output_dir, 'test.svg')
-            result = dd.design_graph.export_to_svg(svg_path)
-            assert result is True
-            assert os.path.exists(svg_path)
-
-
 class TestNodeEdgeAttributes:
     """节点/边属性测试"""
     

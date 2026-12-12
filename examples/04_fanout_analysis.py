@@ -65,9 +65,9 @@ def main():
                 short = load['signal'].split('.')[-1]
                 print(f"      {short}: clock={load['timing']['clock_domain']}")
         
-        print("\n[4] CDC 分析结论:")
+        print("\n[4] 跨时钟域分析结论:")
         if result['summary']['cross_clock'] > 0:
-            print(f"    ⚠️ 存在跨时钟域路径，需要 CDC 防护")
+            print(f"    ⚠️ 存在跨时钟域路径，需检查同步处理")
         else:
             print(f"    ✅ 无跨时钟域路径")
         

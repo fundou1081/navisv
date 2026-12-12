@@ -53,7 +53,7 @@ def _assert_envelope(proc, op):
 
 
 @requires_tools
-@pytest.mark.parametrize('op', ['cdc', 'clock-stats'])
+@pytest.mark.parametrize('op', ['clock-stats'])
 def test_cdc_clock_filelist_json_contract(tmp_path, op):
     sv = tmp_path / 'design.sv'
     sv.write_text(DESIGN, encoding='utf-8')
@@ -64,7 +64,7 @@ def test_cdc_clock_filelist_json_contract(tmp_path, op):
 
 
 @requires_tools
-@pytest.mark.parametrize('op', ['cdc', 'clock-stats'])
+@pytest.mark.parametrize('op', ['clock-stats'])
 def test_cdc_clock_file_json_contract(tmp_path, op):
     sv = tmp_path / 'design.sv'
     sv.write_text(DESIGN, encoding='utf-8')

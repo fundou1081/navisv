@@ -30,7 +30,7 @@ def test_a31_no_reverse_dependency_from_graph_to_cli():
 
 
 def test_a31_handlers_import_runtime():
-    for name in ('cdc_analyzer.py', 'clock_stats.py', 'eco_analyzer.py'):
+    for name in ('clock_stats.py', 'eco_analyzer.py'):
         source = (GRAPH / name).read_text(encoding='utf-8')
         assert 'from navisv.runtime import' in source, name
         assert 'design_session(' in source, name
@@ -38,14 +38,13 @@ def test_a31_handlers_import_runtime():
 
 def test_a33_build_templates_converged():
     source = CLI.read_text(encoding='utf-8')
-    assert source.count('with design_session(') >= 21
+    assert source.count('with design_session(') >= 17
     assert 'tempfile.mkdtemp(' not in source
     assert 'has no dispatch handler' in source
 
 
 def test_a34_edge_kind_constants_used():
-    for name in ('ast_analyzer.py', 'temporal_analyzer.py',
-                 'cdc_analyzer.py', 'clock_stats.py'):
+    for name in ('ast_analyzer.py', 'temporal_analyzer.py', 'clock_stats.py'):
         source = (GRAPH / name).read_text(encoding='utf-8')
         assert 'EDGE_KINDS' in source, name
         assert "== 'PosEdge'" not in source, name

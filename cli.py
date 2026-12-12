@@ -437,16 +437,14 @@ def main():
         description='navisv - SystemVerilog 语义导航工具',
     )
     parser.add_argument('--json', '-j', action='store_true', help='输出 JSON 格式 (等价于 --format json)')
-    parser.add_argument('--format', '-f', choices=['text', 'json', 'dot', 'mermaid', 'all'],
-                       help='输出格式: text(默认), json, dot, mermaid, all(同时生成json+图)')
-    parser.add_argument('--output', '-o', help='输出文件路径 (all 模式下为目录或前缀)')
+    parser.add_argument('--format', '-f', choices=['text', 'json'],
+                        help='输出格式: text(默认), json')
+    parser.add_argument('--output', '-o', help='输出文件路径')
     parser.add_argument('--dry-run', action='store_true',
                         help='预览写操作，不实际写文件 (C5)')
     parser.add_argument('--allow-experimental', action='store_true',
                         help='显式允许调用 exp 层实验命令 (C8，默认拒绝)')
     parser.add_argument('--include', '-I', action='append', help='include 目录')
-    parser.add_argument('--rankdir', '-d', choices=['LR', 'TB', 'BT', 'RL'], default='LR',
-                       help='图方向: LR=左右(默认), TB=上下, BT=下上, RL=右左')
 
     sub = parser.add_subparsers(dest='command', required=True)
 
@@ -517,56 +515,6 @@ def main():
     p.add_argument('signal', nargs='?', help='信号路径 (省略则批量分析)')
 
     # navisv dot <file>
-    p = sub.add_parser('dot', help='DOT 导出 (Graphviz, 模块聚类 + CDC 高亮 + 图例)')
-    p.add_argument('file', nargs='*', help='设计文件 (单/多个, 与 --filelist 互斥)')
-    p.add_argument('--filelist', '-F', help='filelist 文件路径 (与 file 互斥)')
-    add_single_unit_option(p)
-    p.add_argument('--subgraph', '-s', help='子图过滤模式 (如 module.*)')
-    p.add_argument('--cdc-highlight', action='store_true',
-                   help='CDC 路径用粉红粗边高亮')
-    p.add_argument('--no-legend', action='store_true',
-                   help='隐藏图例面板')
-    p.add_argument('--cluster-depth', type=int, default=2,
-                   help='模块聚类深度 (默认2, 即子模块级别)')
-    p.add_argument('--rankdir', choices=['LR', 'TB', 'BT', 'RL'], default='LR',
-                   help='图方向 (默认 LR)')
-
-    # navisv mermaid <file> (独立 mermaid 命令,支持与 dot 相同参数)
-    p = sub.add_parser('mermaid', help='Mermaid 导出 (模块分组 + CDC 高亮 + 图例)')
-    p.add_argument('file', nargs='*', help='设计文件 (单/多个, 与 --filelist 互斥)')
-    p.add_argument('--filelist', '-F', help='filelist 文件路径 (与 file 互斥)')
-    add_single_unit_option(p)
-    p.add_argument('--subgraph', '-s', help='子图过滤模式 (如 module.*)')
-    p.add_argument('--cdc-highlight', action='store_true',
-                   help='CDC 路径用双线高亮 (==)')
-    p.add_argument('--no-legend', action='store_true',
-                   help='隐藏图例注释')
-    p.add_argument('--cluster-depth', type=int, default=2,
-                   help='模块聚类深度 (默认2, 即子模块级别)')
-    p.add_argument('--rankdir', choices=['LR', 'TB', 'BT', 'RL'], default='LR',
-                   help='图方向 (默认 LR)')
-
-    # navisv elk <file> --view {dataflow,controlflow,modules}
-    p = sub.add_parser('elk', help='ELK layered 可视化 (HTML/SVG/PNG)')
-    p.add_argument('file', nargs='*', help='设计文件 (可多个, 或与 --filelist 互斥)')
-    p.add_argument('--filelist', '-F', help='filelist 文件路径 (多文件设计, 与 file 互斥)')
-    add_single_unit_option(p)
-    p.add_argument('--view', choices=['dataflow', 'controlflow', 'modules'], default='dataflow',
-                   help='视图: dataflow (默认, 组合+时序路径) / controlflow (控制结构: if/case/always_ff) / modules (架构)')
-    p.add_argument('--output', '-o', help='输出文件路径 (后缀决定格式: .html/.svg/.png; 默认 <file>.elk.html)')
-    p.add_argument('--filter-clock-reset', action=argparse.BooleanOptionalAction, default=True,
-                   help='过滤 CLOCK/RESET/FF-update 边, 只显示数据流 (Stage 2.9, 默认开启)')
-    p.add_argument('--max-nodes', type=int, default=500,
-                   help='节点上限 (默认 500)')
-    p.add_argument('--scope', help='子模块聚焦路径 (e.g. top.cpu.alu)')
-    p.add_argument('--cdc-highlight', action='store_true',
-                   help='高亮跨时钟域边')
-    p.add_argument('--direction', choices=['RIGHT', 'DOWN', 'LEFT', 'UP'], default='RIGHT',
-                   help='ELK 布局方向 (默认 RIGHT)')
-    p.add_argument('--include', '-I', action='append', help='include 目录')
-    p.add_argument('--preserve-operators', action=argparse.BooleanOptionalAction, default=True,
-                   help='保留 Operator/Literal 节点 (Stage 2.5, 默认开启)')
-
     # navisv check <file> or <filelist>
     p = sub.add_parser('check', help='检查源码编译状态')
     p.add_argument('file', nargs='*', help='设计文件 (可多个, 或与 -F 互斥)')
@@ -649,8 +597,6 @@ def main():
     p.add_argument('src', nargs='?', help='源信号 (省略则批量分析)')
     p.add_argument('dst', nargs='?', help='目标信号')
     p.add_argument('--depth', '-d', type=int, default=3, help='寄存器链深度')
-    p.add_argument('--cdc-highlight', action='store_true',
-                   help='CDC 相关路径高亮显示')
 
     # navisv sva-align <file>
     p = sub.add_parser('sva-align', help='SVA 时序对齐检查')
@@ -668,16 +614,6 @@ def main():
     p.add_argument('--module', '-m', help='模块前缀 (省略则自动检测)')
     p.add_argument('--limit', '-n', type=int, default=50, help='未覆盖信号显示数量')
 
-    # navisv cdc <file>
-    p = sub.add_parser('cdc', help='CDC 跨时钟域检测')
-    p.add_argument('file', nargs='*', help='设计文件 (单/多个, 与 --filelist 互斥)')
-    p.add_argument('--filelist', '-F', help='filelist 文件路径 (与 file 互斥)')
-    add_single_unit_option(p)
-    p.add_argument('--module', '-m', help='模块前缀 (省略则自动检测)')
-    p.add_argument('--limit', '-n', type=int, default=50, help='最多显示路径数')
-    p.add_argument('--format', '-f', choices=['text', 'json'], default='text',
-                    help='输出格式')
-
     # navisv clock-stats <file>
     p = sub.add_parser('clock-stats', help='时钟/复位 fan-out 统计')
     p.add_argument('file', nargs='*', help='设计文件 (单/多个, 与 --filelist 互斥)')
@@ -693,10 +629,10 @@ def main():
     p.add_argument('--filelist', '-F', help='filelist 文件路径 (与 file 互斥)')
     add_single_unit_option(p)
     p.add_argument('--diff', help='git diff 文件路径')
-    p.add_argument('--before', help='改动前文件路径 (CDC 模式)')
-    p.add_argument('--after', help='改动后文件路径 (CDC 模式)')
-    p.add_argument('--mode', choices=['impact', 'cdc'], default='impact',
-                    help='分析模式: impact=影响范围, cdc=CDC 变化对比')
+    p.add_argument('--before', help='改动前文件路径')
+    p.add_argument('--after', help='改动后文件路径')
+    p.add_argument('--mode', choices=['impact'], default='impact',
+                    help='分析模式: impact=影响范围')
     p.add_argument('--depth', type=int, default=3, help='最大影响深度 (默认 3)')
     p.add_argument('--include', '-I', action='append', help='include 目录')
 
@@ -707,8 +643,6 @@ def main():
     add_single_unit_option(p)
     p.add_argument('--module', '-m', help='模块前缀 (省略则统计全图)')
     p.add_argument('--limit', '-n', type=int, default=20, help='高风险信号显示数量')
-    p.add_argument('--cdc-highlight', action='store_true',
-                   help='CDC 相关路径高亮显示')
 
     # navisv capabilities [op]
     p = sub.add_parser('capabilities', help='机器可读能力清单 (JSON)')
@@ -781,12 +715,6 @@ def main():
             result = run_fanout(args)
         elif args.command == 'coverage':
             result = run_coverage(args)
-        elif args.command == 'dot':
-            result = run_dot(args)
-        elif args.command == 'mermaid':
-            result = run_mermaid(args)
-        elif args.command == 'elk':
-            result = run_elk(args)
         elif args.command == 'fanin-cone':
             result = run_fanin_cone(args)
         elif args.command == 'constraints':
@@ -805,9 +733,6 @@ def main():
             result = run_sva_align(args)
         elif args.command == 'verify-map':
             result = run_verify_map(args)
-        elif args.command == 'cdc':
-            from navisv.graph.cdc_analyzer import run_cdc as run_cdc_fn
-            result = run_cdc_fn(args)
         elif args.command == 'clock-stats':
             from navisv.graph.clock_stats import run_clock_stats as run_clock_stats_fn
             result = run_clock_stats_fn(args)
@@ -986,7 +911,7 @@ def run_fanout(args):
                     clk = l['timing'].get('clock_domain', '?')
                     clk_short = clk.split('.')[-1] if clk else '?'
                     kind = l['timing'].get('target_kind', '?')
-                    cc = " ⚠️ CDC" if l.get('cross_clock') else ""
+                    cc = " ⚠️ 跨时钟域" if l.get('cross_clock') else ""
                     print(f"    → {tgt} [{clk_short}] {kind}{cc}")
 
                 if len(loads) > 10:
@@ -1046,279 +971,6 @@ def run_coverage(args):
                     print(f"\n  死代码风险信号:")
                     for sig in analysis['dead_code_signals'][:5]:
                         print(f"    - {sig.split('.')[-1]}")
-
-        return {'success': True}
-def run_dot(args):
-    """DOT 导出(增强版:模块聚类 + CDC 高亮 + 图例)"""
-    errors = check_tools()
-    if errors:
-        return report_failure(args, '; '.join(errors), E_TOOL_UNAVAILABLE)
-
-    from navisv.graph.graphviz_exporter import (
-        dot_export_metadata, export_risk_dot,
-    )
-
-    with design_session(args, prefix='navisv_cli_', cache=True) as dd:
-        dg = dd.design_graph
-
-        # 从 --subgraph 提取 module_prefix
-        module_prefix = args.subgraph if args.subgraph else ''
-        max_nodes, max_edges = 200, 500
-
-        dot = export_risk_dot(
-            dg,
-            module_prefix=module_prefix,
-            max_nodes=max_nodes,
-            max_edges=max_edges,
-            rankdir=args.rankdir,
-            cdc_highlight=args.cdc_highlight,
-            show_legend=not args.no_legend,
-            cluster_depth=args.cluster_depth,
-        )
-        # C5: 视图裁剪口径进入 JSON envelope.scope，不再静默丢节点/边。
-        scope = dot_export_metadata(
-            dg, module_prefix=module_prefix,
-            max_nodes=max_nodes, max_edges=max_edges,
-        )
-
-        if args.output:
-            error = _output_path_error(args)
-            if error:
-                return report_failure(args, error, E_INVALID_REQUEST)
-            _write_text_safe(args.output, dot, args, label='\nDOT 已导出')
-            if args.json:
-                print(format_cli_json(args, {
-                    'format': 'dot',
-                    'output': args.output,
-                    'written': not getattr(args, 'dry_run', False),
-                }, scope=scope))
-            else:
-                print(f"  - 模块聚类: depth={args.cluster_depth}")
-                print(f"  - CDC 高亮: {'是' if args.cdc_highlight else '否'}")
-                print(f"  - 图例: {'显示' if not args.no_legend else '隐藏'}")
-        elif args.json:
-            print(format_cli_json(args, {'format': 'dot', 'content': dot},
-                                  scope=scope))
-        else:
-            lines = dot.split('\n')
-            print(f"\nDOT 内容 ({len(lines)} 行):")
-            for line in lines[:50]:
-                print(f"  {line}")
-            if len(lines) > 50:
-                print(f"  ... 还有 {len(lines) - 50} 行")
-        if scope['truncated'] and not args.json:
-            print(f"警告: DOT 视图被截断 ({scope['truncation_reason']})；"
-                  f"节点 {scope['coverage']['checked_nodes']}/"
-                  f"{scope['coverage']['total_nodes']}，"
-                  f"边 {scope['coverage']['checked_edges']}/"
-                  f"{scope['coverage']['total_edges']}", file=sys.stderr)
-
-        return {'success': True}
-def run_mermaid(args):
-    """Mermaid 导出(增强版:模块分组 + CDC 高亮 + 图例注释)"""
-    errors = check_tools()
-    if errors:
-        return report_failure(args, '; '.join(errors), E_TOOL_UNAVAILABLE)
-
-    from navisv.graph.graphviz_exporter import (
-        dot_export_metadata, export_risk_mermaid,
-    )
-
-    with design_session(args, prefix='navisv_cli_', cache=True) as dd:
-        dg = dd.design_graph
-
-        module_prefix = args.subgraph if args.subgraph else ''
-
-        mermaid = export_risk_mermaid(
-            dg,
-            module_prefix=module_prefix,
-            max_nodes=200,
-            rankdir=args.rankdir,
-            cdc_highlight=args.cdc_highlight,
-        )
-        scope = dot_export_metadata(
-            dg, module_prefix=module_prefix, max_nodes=200, max_edges=0,
-        )
-        scope['view'] = 'risk-mermaid'
-
-        if args.output:
-            error = _output_path_error(args)
-            if error:
-                return report_failure(args, error, E_INVALID_REQUEST)
-            _write_text_safe(args.output, mermaid, args, label='\nMermaid 已导出')
-            if args.json:
-                print(format_cli_json(args, {
-                    'format': 'mermaid',
-                    'output': args.output,
-                    'written': not getattr(args, 'dry_run', False),
-                }, scope=scope))
-            else:
-                print(f"  - 模块分组: depth={args.cluster_depth}")
-                print(f"  - CDC 高亮: {'是' if args.cdc_highlight else '否'}")
-                print(f"  - 图例: {'显示' if not args.no_legend else '隐藏'}")
-        elif args.json:
-            print(format_cli_json(args, {'format': 'mermaid', 'content': mermaid},
-                                  scope=scope))
-        else:
-            lines = mermaid.split('\n')
-            print(f"\nMermaid 内容 ({len(lines)} 行):")
-            for line in lines[:60]:
-                print(f"  {line}")
-            if len(lines) > 60:
-                print(f"  ... 还有 {len(lines) - 60} 行")
-        if scope['truncated'] and not args.json:
-            print(f"警告: Mermaid 视图被截断 ({scope['truncation_reason']})",
-                  file=sys.stderr)
-
-        return {'success': True}
-def run_elk(args):
-    """ELK layered 可视化 (HTML/SVG/PNG/JSON)
-
-    Stages:
-        Stage 2.5  Operator / Literal 节点
-        Stage 2.6  AST 驱动的具体运算符符号
-        Stage 2.7  真实 ELK layered 布局
-        Stage 2.8  PORT_IN/OUT FIRST/LAST 锚点
-        Stage 2.9  过滤 CLOCK/RESET/FF-update 边
-        Stage 3    CLI 入口 + 3 视图集成 (本函数)
-    """
-    errors = check_tools()
-    if errors:
-        return report_failure(args, '; '.join(errors), E_TOOL_UNAVAILABLE)
-
-    import glob as _glob
-    from navisv.parsers.ast_parser import ASTParser
-    from navisv.parsers.netlist_parser import NetlistParser
-    from navisv.graph.graph_builder import GraphBuilder
-    from navisv.graph.elk_exporter import ElkExporter
-    from navisv.tools.elk_layout import run_elk_layout
-    from navisv.tools.render_svg import render_svg
-
-    # (Step 4) 解析 files / filelist 二选一
-    files = args.file or []
-    if args.filelist and files:
-        return report_failure(args, '--filelist 和 file 不能同时使用 (二选一)')
-    if not args.filelist and not files:
-        return report_failure(args, '必须提供 file 或 --filelist')
-
-    with design_session(args, prefix='navisv_elk_', inputs=(files, args.filelist), cache=False) as dd:
-        ast = ASTParser(_glob.glob(f'{dd.output_dir}/*ast*.json')[0]).parse()
-        nl = NetlistParser(_glob.glob(f'{dd.output_dir}/*netlist*.json')[0]).parse()
-        gb = GraphBuilder(
-            ast, nl, ast_json_path=f'{dd.output_dir}/ast.json',
-            source_files=files,
-            preserve_operators=args.preserve_operators,
-        )
-        gb.build()
-
-        # (Stage 3) 按 view 选择 ElkExporter
-        # controlflow/modules view 暂用 dataflow 配置, 后续 Stage 4+ 加 scope/compound
-        filter_cr = args.filter_clock_reset if args.view == 'dataflow' else False
-        exporter = ElkExporter(
-            view=args.view,
-            filter_clock_reset=filter_cr,
-            cdc_highlight=args.cdc_highlight,
-            max_nodes=args.max_nodes,
-            scope=args.scope,
-        ).from_graph_builder(gb)
-        elk_json = exporter.to_elk_json()
-        # C5: controlflow/modules 当前复用 dataflow 配置，口径必须显式化
-        if args.view != 'dataflow':
-            elk_json.setdefault('properties', {})['view_semantics'] = (
-                'dataflow-reuse: controlflow/modules 尚未提供独立边语义'
-            )
-
-        # (Stage 3) 输出路径: 默认 <file>.elk.html (用第一个文件作 basename)
-        primary_file = files[0] if files else args.filelist
-        if args.output is None:
-            base = os.path.splitext(os.path.basename(primary_file))[0]
-            args.output = f'{base}.elk.html'
-        error = _output_path_error(args)
-        if error:
-            return report_failure(args, error, E_INVALID_REQUEST)
-        # 独立审查 F4：ELK 不支持目录形态 -o；顶层校验对目录早退，这里显式拒绝。
-        if os.path.isdir(args.output):
-            return report_failure(
-                args, f'ELK 的 -o 必须是文件路径，不能是目录: {args.output}',
-                E_INVALID_REQUEST,
-            )
-        ext = os.path.splitext(args.output)[1].lower()
-
-        _notice = sys.stderr if args.json else sys.stdout
-        if ext == '.html':
-            if getattr(args, 'dry_run', False):
-                print(f'[dry-run] 不写入 {args.output}', file=_notice)
-            else:
-                exporter.export_html(args.output)
-        elif ext in ('.svg', '.png'):
-            positioned = run_elk_layout(elk_json, direction=args.direction)
-            svg = render_svg(
-                positioned,
-                title=f'navisv {args.view} — {os.path.basename(primary_file)}',
-                subtitle=f'filter_clock_reset={args.filter_clock_reset}, cdc_highlight={args.cdc_highlight}',
-            )
-            if ext == '.svg':
-                _write_text_safe(args.output, svg, args)
-            elif getattr(args, 'dry_run', False):
-                print(f'[dry-run] 不生成 PNG {args.output}', file=_notice)
-            else:  # .png
-                import subprocess
-                tmp_svg = f'/tmp/_elk_{os.getpid()}.svg'
-                with open(tmp_svg, 'w') as f:
-                    f.write(svg)
-                try:
-                    subprocess.run(
-                        ['rsvg-convert', '-w', '1600', tmp_svg, '-o', args.output],
-                        check=True, capture_output=True,
-                    )
-                except (subprocess.CalledProcessError, FileNotFoundError) as e:
-                    print(f'警告: rsvg-convert 失败 ({e}), SVG 已保存到 {tmp_svg}')
-                    return {'success': False}
-                finally:
-                    if os.path.exists(tmp_svg):
-                        os.remove(tmp_svg)
-        else:
-            _write_text_safe(
-                args.output,
-                format_cli_json(args, elk_json),
-                args,
-            )
-
-        # (Stage 3) 报告元数据：C8/F3 把 --json 收进 envelope；F4 dry-run 不再报成功。
-        props = elk_json.get('properties', {})
-        dry_run = getattr(args, 'dry_run', False)
-        summary = {
-            'output': args.output,
-            'written': not dry_run,
-            'view': args.view,
-            'filter_clock_reset': filter_cr,
-            'direction': args.direction,
-            'children': len(elk_json['children']),
-            'edges': len(elk_json['edges']),
-            'filtered_edges': props.get('filtered_edges'),
-            'self_loops_removed': props.get('self_loops_removed'),
-            'orphan_nodes_removed': props.get('orphan_nodes_removed'),
-            'view_semantics': props.get('view_semantics'),
-        }
-        if args.json:
-            print(format_cli_json(args, summary))
-            return {'success': True}
-
-        if dry_run:
-            print(f'\n[dry-run] ELK 视图未写入 {args.output}（仅计算与预览）')
-        else:
-            print(f'\n✅ ELK 输出: {args.output}')
-        print(f'  view: {args.view}')
-        print(f'  filter_clock_reset: {filter_cr}')
-        print(f'  direction: {args.direction}')
-        print(f'  children: {len(elk_json["children"])}')
-        print(f'  edges: {len(elk_json["edges"])}')
-        if props.get('filtered_edges'):
-            print(f'  filtered_edges: {props["filtered_edges"]}')
-        if props.get('self_loops_removed'):
-            print(f'  self_loops_removed: {props["self_loops_removed"]}')
-        if props.get('orphan_nodes_removed'):
-            print(f'  orphan_nodes_removed: {props["orphan_nodes_removed"]}')
 
         return {'success': True}
 def run_fanin_cone(args):
@@ -1602,299 +1254,13 @@ def run_cg_quality(args):
 def _resolve_format(args):
     """解析输出格式（A1.2：--json 优先于 --format）。
 
-    顶层 --json 是输出契约开关：一旦给出，stdout 必须是单个合法 envelope。
-    --format dot/mermaid/all 只能影响 -o 落地的图文件格式，不能让裸图文本
-    污染 --json 的 stdout。
+    可视化层移除后，格式只可能是 text / json。
     """
     if getattr(args, 'json', False):
         return 'json'
     if hasattr(args, 'format') and args.format:
         return args.format
     return 'text'
-
-
-def _write_multi_output(json_data, mermaid_content, dot_content, args, prefix='navisv'):
-    """同时输出 JSON + 图文件
-
-    Args:
-        json_data: dict/list JSON 数据
-        mermaid_content: Mermaid 图内容
-        dot_content: DOT 图内容
-        args: 命令行参数
-        prefix: 文件名前缀
-    """
-    import os
-
-    output = getattr(args, 'output', None)
-    error = _output_path_error(args)
-    if error:
-        raise ValueError(error)
-
-    if output:
-        # 指定了输出路径
-        if os.path.isdir(output):
-            # 目录模式: 在目录下生成多个文件
-            base = os.path.join(output, prefix)
-        else:
-            # 前缀模式
-            base = output
-
-        json_path = base + '.json'
-        mmd_path = base + '.mmd'
-        dot_path = base + '.dot'
-
-        _write_text_safe(
-            json_path,
-            format_cli_json(args, json_data),
-            args,
-        )
-        _write_text_safe(mmd_path, mermaid_content, args)
-        _write_text_safe(dot_path, dot_content, args)
-    else:
-        # C8/F10: --format all 的 stdout 只放 envelope；人读的图文本走 stderr，
-        # 终端仍能看到全部内容，机器消费 stdout 时不会被裸 DOT/Mermaid 污染。
-        print(format_cli_json(args, json_data))
-        print('=== Mermaid ===', file=sys.stderr)
-        print(mermaid_content, file=sys.stderr)
-        print('=== DOT ===', file=sys.stderr)
-        print(dot_content, file=sys.stderr)
-
-
-def _export_temporal_dot(dg, relations, title='temporal', cdc_edge_pairs=None, cdc_node_set=None):
-    """生成时序关系 DOT 图"""
-    lines = []
-    lines.append(f'digraph {title} {{')
-    lines.append('  rankdir=LR;')
-    lines.append('  node [shape=box, style=filled, fontname="Helvetica"];')
-    lines.append('  edge [fontname="Helvetica", fontsize=10];')
-    lines.append('')
-
-    # 节点分类
-    ports = set()
-    regs = set()
-    nets = set()
-    for r in relations:
-        src, dst = r['source'].split('.')[-1], r['target'].split('.')[-1]
-        if r.get('source_kind') == 'Port':
-            ports.add(src)
-        elif r.get('source_kind') == 'State':
-            regs.add(src)
-        else:
-            nets.add(src)
-        if r.get('target_kind') == 'Port':
-            ports.add(dst)
-        elif r.get('target_kind') == 'State':
-            regs.add(dst)
-        else:
-            nets.add(dst)
-
-    for n in sorted(ports):
-        lines.append(f'  "{n}" [fillcolor=lightblue, shape=parallelogram];')
-    for n in sorted(regs):
-        lines.append(f'  "{n}" [fillcolor=lightyellow];')
-    for n in sorted(nets):
-        lines.append(f'  "{n}" [fillcolor=lightgray];')
-    lines.append('')
-
-    # 边
-    seen = set()
-    for r in relations:
-        src = r['source'].split('.')[-1]
-        dst = r['target'].split('.')[-1]
-        rel = r['relation']
-        edge_key = (src, dst, rel)
-        if edge_key in seen:
-            continue
-        seen.add(edge_key)
-
-        if cdc_edge_pairs and (r['source'], r['target']) in cdc_edge_pairs:
-            color = '#FF1493'
-            style = 'bold'
-            label = f"⚡CDC"
-        elif 'sequential' in rel:
-            color = 'red'
-            style = 'bold'
-            label = f"seq#{r.get('latency',1)}"
-        elif rel == 'combinational':
-            color = 'blue'
-            style = 'dashed'
-            label = 'comb'
-        elif rel == 'conditional':
-            color = 'orange'
-            style = 'bold'
-            label = f"cond#{r.get('latency',1)}"
-        else:
-            color = 'gray'
-            style = 'solid'
-            label = rel
-
-        # CDC node highlight
-        if cdc_node_set and (r['source'] in cdc_node_set or r['target'] in cdc_node_set):
-            node_color = '#FFD700'
-        else:
-            node_color = None
-
-        lines.append(f'  "{src}" -> "{dst}" [color={color}, style={style}, label="{label}"];')
-
-    lines.append('}')
-    return '\n'.join(lines)
-
-
-def _export_temporal_mermaid(dg, relations, title='temporal', cdc_edge_pairs=None, cdc_node_set=None):
-    """生成时序关系 Mermaid 图"""
-    lines = []
-    lines.append('graph LR')
-    lines.append('')
-
-    # 节点分类
-    ports = set()
-    regs = set()
-    for r in relations:
-        src, dst = r['source'].split('.')[-1], r['target'].split('.')[-1]
-        if r.get('source_kind') == 'Port':
-            ports.add(src)
-        else:
-            regs.add(src)
-        if r.get('target_kind') == 'Port':
-            ports.add(dst)
-        else:
-            regs.add(dst)
-
-    lines.append('  %% 输入端口')
-    for n in sorted(ports):
-        lines.append(f'  {n}[/{n}/]')
-    lines.append('')
-    lines.append('  %% 寄存器/内部信号')
-    for n in sorted(regs - ports):
-        lines.append(f'  {n}[{n}]')
-    lines.append('')
-
-    # 组合路径
-    comb_edges = [(r['source'].split('.')[-1], r['target'].split('.')[-1], r.get('condition',''))
-                  for r in relations if r['relation'] == 'combinational']
-    if comb_edges:
-        lines.append('  %% 组合路径 (0周期)')
-        for src, dst, cond in comb_edges:
-            label = f'comb [{cond.split(".")[-1]}]' if cond else 'comb'
-            # CDC highlight
-            if cdc_edge_pairs and (r['source'], r['target']) in cdc_edge_pairs:
-                lines.append(f'  {src} ==>|⚡CDC {label}| {dst}')
-            else:
-                lines.append(f'  {src} -.->|{label}| {dst}')
-        lines.append('')
-
-    # 条件路径
-    cond_edges = [(r['source'].split('.')[-1], r['target'].split('.')[-1], r.get('condition',''), r.get('latency',1))
-                  for r in relations if r['relation'] == 'conditional']
-    if cond_edges:
-        lines.append('  %% 条件路径')
-        for src, dst, cond, lat in cond_edges:
-            label = f'cond#{lat} [{cond.split(".")[-1]}]' if cond else f'cond#{lat}'
-            # Find the relation
-            rel_entry = next((r for r in relations if r['source'].endswith(src) and r['target'].endswith(dst) and r['relation'] == 'conditional'), None)
-            if cdc_edge_pairs and rel_entry and (rel_entry['source'], rel_entry['target']) in cdc_edge_pairs:
-                lines.append(f'  {src} ==>|⚡CDC {label}| {dst}')
-            else:
-                lines.append(f'  {src} ==>|{label}| {dst}')
-        lines.append('')
-
-    # 寄存器路径
-    seq_edges = [(r['source'].split('.')[-1], r['target'].split('.')[-1], r.get('latency',1), r)
-                 for r in relations if 'sequential' in r['relation']]
-    if seq_edges:
-        lines.append('  %% 寄存器路径 (N周期)')
-        for src, dst, lat, rel_entry in seq_edges:
-            if cdc_edge_pairs and (rel_entry['source'], rel_entry['target']) in cdc_edge_pairs:
-                lines.append(f'  {src} ==>|⚡CDC seq#{lat}| {dst}')
-            else:
-                lines.append(f'  {src} ==>|seq#{lat}| {dst}')
-
-    return '\n'.join(lines)
-
-
-def _export_sva_align_dot(uncovered, suggestions):
-    """生成 SVA 对齐检查 DOT 图"""
-    lines = []
-    lines.append('digraph sva_alignment {')
-    lines.append('  rankdir=LR;')
-    lines.append('  node [shape=box, style=filled, fontname="Helvetica"];')
-    lines.append('  edge [fontname="Helvetica", fontsize=10];')
-    lines.append('')
-
-    # 节点
-    all_nodes = set()
-    for p in uncovered:
-        all_nodes.add(p['source'].split('.')[-1])
-        all_nodes.add(p['target'].split('.')[-1])
-
-    for n in sorted(all_nodes):
-        lines.append(f'  "{n}" [fillcolor=lightyellow];')
-    lines.append('')
-
-    # 边 (标记未覆盖)
-    seen = set()
-    for p in uncovered:
-        src = p['source'].split('.')[-1]
-        dst = p['target'].split('.')[-1]
-        edge_key = (src, dst)
-        if edge_key in seen:
-            continue
-        seen.add(edge_key)
-
-        rel = p['relation']
-        lat = p['latency']
-        if 'sequential' in rel:
-            label = f"seq#{lat} ❌"
-            color = 'red'
-        elif rel == 'conditional':
-            label = f"cond#{lat} ❌"
-            color = 'orange'
-        else:
-            label = f"{rel} ❌"
-            color = 'gray'
-
-        lines.append(f'  "{src}" -> "{dst}" [color={color}, style=bold, label="{label}"];')
-
-    lines.append('}')
-    return '\n'.join(lines)
-
-
-def _export_sva_align_mermaid(uncovered, suggestions):
-    """生成 SVA 对齐检查 Mermaid 图"""
-    lines = []
-    lines.append('graph LR')
-    lines.append('')
-
-    # 节点
-    all_nodes = set()
-    for p in uncovered:
-        all_nodes.add(p['source'].split('.')[-1])
-        all_nodes.add(p['target'].split('.')[-1])
-
-    for n in sorted(all_nodes):
-        lines.append(f'  {n}[{n}]')
-    lines.append('')
-
-    # 边
-    seen = set()
-    for p in uncovered:
-        src = p['source'].split('.')[-1]
-        dst = p['target'].split('.')[-1]
-        edge_key = (src, dst)
-        if edge_key in seen:
-            continue
-        seen.add(edge_key)
-
-        rel = p['relation']
-        lat = p['latency']
-        if 'sequential' in rel:
-            lines.append(f'  {src} ==>|seq#{lat} ❌| {dst}')
-        elif rel == 'conditional':
-            lines.append(f'  {src} ==>|cond#{lat} ❌| {dst}')
-        else:
-            lines.append(f'  {src} -->|{rel} ❌| {dst}')
-
-    return '\n'.join(lines)
 
 
 def _write_output(content, args, default_ext='.txt'):
@@ -1928,14 +1294,6 @@ def run_temporal(args):
         ta = TemporalAnalyzer(dg)
         fmt = _resolve_format(args)
 
-        # CDC 高亮参数
-        cdc_edge_pairs = None
-        cdc_node_set = None
-        if getattr(args, 'cdc_highlight', False):
-            from navisv.graph.graphviz_exporter import _get_cdc_edge_pairs, _get_cdc_node_set
-            cdc_edge_pairs = _get_cdc_edge_pairs(dg, '')
-            cdc_node_set = _get_cdc_node_set(dg, '')
-
         if args.src and args.dst:
             # 单对信号分析
             if not dg.has_node(args.src):
@@ -1963,15 +1321,8 @@ def run_temporal(args):
                 'target_kind': dst_attr.get('kind', ''),
             }]
 
-            if fmt == 'all':
-                _write_multi_output(json_data, _export_temporal_mermaid(dg, relations, cdc_edge_pairs=cdc_edge_pairs, cdc_node_set=cdc_node_set),
-                    _export_temporal_dot(dg, relations, cdc_edge_pairs=cdc_edge_pairs, cdc_node_set=cdc_node_set), args, 'temporal_pair')
-            elif fmt == 'json':
+            if fmt == 'json':
                 print(format_cli_json(args, json_data))
-            elif fmt == 'dot':
-                _write_output(_export_temporal_dot(dg, relations, cdc_edge_pairs=cdc_edge_pairs, cdc_node_set=cdc_node_set), args)
-            elif fmt == 'mermaid':
-                _write_output(_export_temporal_mermaid(dg, relations, cdc_edge_pairs=cdc_edge_pairs, cdc_node_set=cdc_node_set), args)
             else:
                 src_name = rel.source.split('.')[-1]
                 dst_name = rel.target.split('.')[-1]
@@ -2017,15 +1368,8 @@ def run_temporal(args):
                     'latency': rel.latency, 'condition': rel.condition,
                     'source_kind': profile.kind, 'target_kind': l_attr.get('kind', '')})
 
-            if fmt == 'all':
-                _write_multi_output(json_data, _export_temporal_mermaid(dg, relations, cdc_edge_pairs=cdc_edge_pairs, cdc_node_set=cdc_node_set),
-                    _export_temporal_dot(dg, relations, cdc_edge_pairs=cdc_edge_pairs, cdc_node_set=cdc_node_set), args, f'temporal_{args.src.split(".")[-1]}')
-            elif fmt == 'json':
+            if fmt == 'json':
                 print(format_cli_json(args, json_data))
-            elif fmt == 'dot':
-                _write_output(_export_temporal_dot(dg, relations, cdc_edge_pairs=cdc_edge_pairs, cdc_node_set=cdc_node_set), args)
-            elif fmt == 'mermaid':
-                _write_output(_export_temporal_mermaid(dg, relations, cdc_edge_pairs=cdc_edge_pairs, cdc_node_set=cdc_node_set), args)
             else:
                 kind_icon = {'Port': '📌', 'State': '📦', 'Net': '🔗'}.get(profile.kind, '?')
                 timing_icon = {'sequential': '⏱️', 'combinational': '⚡'}.get(profile.timing, '?')
@@ -2066,15 +1410,8 @@ def run_temporal(args):
                                 'latency': rel.latency, 'condition': rel.condition,
                                 'source_kind': 'State', 'target_kind': 'State'})
 
-            if fmt == 'all':
-                _write_multi_output(json_data, _export_temporal_mermaid(dg, relations, cdc_edge_pairs=cdc_edge_pairs, cdc_node_set=cdc_node_set),
-                    _export_temporal_dot(dg, relations, cdc_edge_pairs=cdc_edge_pairs, cdc_node_set=cdc_node_set), args, 'temporal_registers')
-            elif fmt == 'json':
+            if fmt == 'json':
                 print(format_cli_json(args, json_data))
-            elif fmt == 'dot':
-                _write_output(_export_temporal_dot(dg, relations, cdc_edge_pairs=cdc_edge_pairs, cdc_node_set=cdc_node_set), args)
-            elif fmt == 'mermaid':
-                _write_output(_export_temporal_mermaid(dg, relations, cdc_edge_pairs=cdc_edge_pairs, cdc_node_set=cdc_node_set), args)
             else:
                 print(f"\n寄存器时序画像 ({len(registers)} 个):")
                 for reg in sorted(registers):
@@ -2123,10 +1460,7 @@ def run_sva_align(args):
             suggestions.extend(result['suggestions'])
         json_data['suggestions'] = suggestions
 
-        if fmt == 'all':
-            _write_multi_output(json_data, _export_sva_align_mermaid(uncovered[:args.limit], suggestions),
-                _export_sva_align_dot(uncovered[:args.limit], suggestions), args, 'sva_alignment')
-        elif fmt == 'json':
+        if fmt == 'json':
             json_errors = (
                 [{
                     'error_code': E_TOOL_UNAVAILABLE,
@@ -2139,10 +1473,6 @@ def run_sva_align(args):
                 status='unknown' if json_errors else None,
                 scope=json_data['coverage'],
             ))
-        elif fmt == 'dot':
-            _write_output(_export_sva_align_dot(uncovered[:args.limit], suggestions), args)
-        elif fmt == 'mermaid':
-            _write_output(_export_sva_align_mermaid(uncovered[:args.limit], suggestions), args)
         else:
             print(f"\n未覆盖的时序路径 (延迟>={args.min_latency}级, 共 {len(uncovered)} 条):")
             print()
@@ -2159,7 +1489,7 @@ def run_sva_align(args):
         return {'success': True}
 def run_verify_map(args):
     """模块验证覆盖率地图"""
-    from navisv.graph.verify_mapper import VerifyMapper, export_verify_json, export_verify_dot, export_verify_mermaid
+    from navisv.graph.verify_mapper import VerifyMapper, export_verify_json
     from navisv.graph.temporal_analyzer import TemporalAnalyzer
 
     errors = check_tools()
@@ -2200,17 +1530,9 @@ def run_verify_map(args):
         fmt = _resolve_format(args)
 
         json_data = export_verify_json(report)
-        dot_content = export_verify_dot(report, rankdir=args.rankdir)
-        mermaid_content = export_verify_mermaid(report, rankdir=args.rankdir)
 
-        if fmt == 'all':
-            _write_multi_output(json_data, mermaid_content, dot_content, args, 'verify_map')
-        elif fmt == 'json':
+        if fmt == 'json':
             print(format_cli_json(args, json_data))
-        elif fmt == 'dot':
-            _write_output(dot_content, args)
-        elif fmt == 'mermaid':
-            _write_output(mermaid_content, args)
         else:
             # text
             summary = json_data['summary']
@@ -2268,10 +1590,7 @@ def run_verify_map(args):
         return {'success': True}
 def run_risk(args):
     """信号风险/复杂度分析"""
-    from navisv.graph.risk_analyzer import (
-        RiskAnalyzer, export_risk_json,
-        export_risk_dot_from_report, export_risk_mermaid_from_report,
-    )
+    from navisv.graph.risk_analyzer import RiskAnalyzer, export_risk_json
 
     errors = check_tools()
     if errors:
@@ -2287,28 +1606,10 @@ def run_risk(args):
         report = analyzer.analyze()
         fmt = _resolve_format(args)
 
-        # CDC 高亮参数
-        cdc_edge_pairs = None
-        cdc_node_set = None
-        if getattr(args, 'cdc_highlight', False):
-            from navisv.graph.graphviz_exporter import _get_cdc_edge_pairs, _get_cdc_node_set
-            cdc_edge_pairs = _get_cdc_edge_pairs(dg, module_prefix)
-            cdc_node_set = _get_cdc_node_set(dg, module_prefix)
-
         json_data = export_risk_json(report)
-        dot_content = export_risk_dot_from_report(report, rankdir=args.rankdir,
-                                      cdc_edge_pairs=cdc_edge_pairs, cdc_node_set=cdc_node_set)
-        mermaid_content = export_risk_mermaid_from_report(report, rankdir=args.rankdir,
-                                              cdc_edge_pairs=cdc_edge_pairs, cdc_node_set=cdc_node_set)
 
-        if fmt == 'all':
-            _write_multi_output(json_data, mermaid_content, dot_content, args, 'risk_analysis')
-        elif fmt == 'json':
+        if fmt == 'json':
             print(format_cli_json(args, json_data))
-        elif fmt == 'dot':
-            _write_output(dot_content, args)
-        elif fmt == 'mermaid':
-            _write_output(mermaid_content, args)
         else:
             # text
             gm = json_data['graph_metrics']

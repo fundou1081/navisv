@@ -67,11 +67,12 @@ def main() -> int:
     if 'from navisv.runtime import' not in cli_text:
         errors.append('cli.py must re-export runtime helpers from navisv.runtime')
 
-    # A3.3: 21 份建图模板必须收敛到 runtime.design_session；
+    # A3.3: 建图模板必须收敛到 runtime.design_session；
     # 已注册但无 handler 的命令必须显式拒绝（A1.3）。
+    # V/C 裁剪移除了 dot/mermaid/elk/cdc 四条命令及其 handler，下限从 21 调到 17。
     sessions = cli_text.count('with design_session(')
-    if sessions < 21:
-        errors.append(f'expected >= 21 design_session() call sites, found {sessions}')
+    if sessions < 17:
+        errors.append(f'expected >= 17 design_session() call sites, found {sessions}')
     if 'tempfile.mkdtemp(' in cli_text:
         errors.append('cli.py still creates ad-hoc temp build directories')
     if 'has no dispatch handler' not in cli_text:
@@ -83,16 +84,16 @@ def main() -> int:
         for banned in ('from cli import', 'import cli', 'from navisv import'):
             if banned in src:
                 errors.append(f'{path.relative_to(ROOT)} has reverse dependency: {banned}')
-    for name in ('cdc_analyzer.py', 'clock_stats.py', 'eco_analyzer.py'):
+    # V/C 裁剪：cdc_analyzer.py 已移除，clock-stats(时序) 与 eco(impact) 保留。
+    for name in ('clock_stats.py', 'eco_analyzer.py'):
         src = (GRAPH_DIR / name).read_text(encoding='utf-8')
         if 'from navisv.runtime import' not in src:
             errors.append(f'{name} must import CLI helpers from navisv.runtime')
         if 'design_session(' not in src:
             errors.append(f'{name} must use the shared design_session runner')
 
-    # A3.4: 四处时钟推断不得再硬编码边类型字面量。
-    for name in ('ast_analyzer.py', 'temporal_analyzer.py',
-                 'cdc_analyzer.py', 'clock_stats.py'):
+    # A3.4: 三处时钟推断不得再硬编码边类型字面量（cdc_analyzer 已裁剪）。
+    for name in ('ast_analyzer.py', 'temporal_analyzer.py', 'clock_stats.py'):
         src = (GRAPH_DIR / name).read_text(encoding='utf-8')
         if 'EDGE_KINDS' not in src:
             errors.append(f'{name} must use edge-kind constants from contracts')

@@ -793,7 +793,7 @@ class PathTracer:
         report_lines.append("")
 
         if cross_clock_paths:
-            report_lines.append("CROSS-CLOCK DOMAIN PATHS (CDC RISKS)")
+            report_lines.append("CROSS-CLOCK DOMAIN PATHS")
             report_lines.append("-" * 70)
             for path in cross_clock_paths[:10]:
                 report_lines.append(f"  {path['source'].split('.')[-1]} [{path['source_clock']}] -> {path['target'].split('.')[-1]} [{path['target_clock']}]")

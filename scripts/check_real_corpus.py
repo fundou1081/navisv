@@ -27,7 +27,8 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CLI = REPO_ROOT / 'bin' / 'navisv'
 
-QUICK_COMMANDS = ['check', 'cdc', 'clock-stats']
+# V/C 裁剪：cdc 命令已移除；clock-stats 属时序，保留。
+QUICK_COMMANDS = ['check', 'clock-stats']
 ALL_COMMANDS = QUICK_COMMANDS + ['ast', 'registers', 'info', 'trace']
 
 CLOCK_FIXTURE = """// plantree R1: scoped signal resolution fixture (v2)
@@ -149,14 +150,14 @@ def main():
             'stderr_tail': rec['stderr'][-300:],
         })
         # P1-1 / P1-2 是已知问题，单独登记；其他违规视为新问题。
-        if violations and name not in ('cdc', 'clock-stats', 'ast'):
+        if violations and name not in ('clock-stats', 'ast'):
             new_violations.append({'command': name, 'violations': violations})
 
     issues = {}
 
-    # P1-1: cdc / clock-stats 在 filelist 下 traceback
+    # P1-1: clock-stats 在 filelist 下 traceback（cdc 命令已随 C 树移除）
     bad = [o['command'] for o in observations
-           if o['command'] in ('cdc', 'clock-stats') and not o['envelope_valid']]
+           if o['command'] in ('clock-stats',) and not o['envelope_valid']]
     issues['P1-1-cdc-clock-stats-traceback'] = {
         'present': bool(bad), 'evidence': bad,
     }

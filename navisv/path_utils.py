@@ -86,10 +86,9 @@ def leaf_name(path: str) -> str:
 
 
 def is_cross_module(src: str, dst: str) -> bool:
-    """P2-1: 判断一条边是否跨越顶层模块边界（路径第一段不同）。
+    """判断一条边是否跨越顶层模块边界（路径第一段不同）。
 
-    DOT / Mermaid / ELK 三种导出（以及 eco 影响分析）共用这一判定，
-    避免各视图对「跨模块」的口径漂移。语义与历史 ``_is_cross_module`` 一致：
+    eco 影响分析共用这一判定。语义与历史 ``_is_cross_module`` 一致：
     第一段相同即模块内，不同即跨模块。
     """
     sp = str(src).split(".")

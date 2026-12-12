@@ -36,7 +36,7 @@ def format_timing_markdown(data: Dict) -> str:
             lines.append(f"- Examples: `{examples}`")
         lines.append("")
     if data['cross_clock_paths']:
-        lines.append("## CDC Risks\n")
+        lines.append("## Cross-Clock Domain Paths\n")
         lines.extend([
             "| Source | Target | Source Clock | Target Clock |",
             "|--------|--------|--------------|---------------|",

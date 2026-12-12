@@ -67,8 +67,8 @@
    `coverage_conclusion_source=name-heuristic` 明示该结论**来自名称启发式而非证据**；
    `eco` 的 `Change.module_guessed` 标记文件名猜测。消费者必须读这三个字段，
    不要把名称启发式当覆盖证明。
-10. **ELK 视图**：`--view controlflow/modules` 复用 dataflow 边语义，输出
-    `properties.view_semantics='dataflow-reuse: ...'`，不是独立的控制流/模块图。
+10. **ELK 视图（已移除）**：可视化层于 2026-12-13 整体删除，`elk` 命令与
+    `--view controlflow/modules` 不复存在；原 `dataflow-reuse` 边语义说明作废。
 11. **真实语料证据**：仓库内测试使用合成 RTL fixture；README 中的规模数字
    依赖外部 OpenTitan 路径，证据等级为 runtime，不能当 real-corpus 回归结果。
 12. **确定性边界**：`--json` 输出按 key 排序、拒绝集合类无序容器；缓存 key 只看
@@ -100,12 +100,12 @@
     envelope 现在通过 `scope.check_mode='lint-only'` / `scope.elaborated=false` 明示（P2-2）。
 22. **location 路径基准（已修复）**：AST 条件与 netlist fan-in/out 的源码位置统一转绝对路径，
     同一设计从不同 cwd 查询得到相同 location（P2-3）。
-23. **`--json` 与 `--format` 的优先级（A1.2 已修复）**：顶层 `--json` 是输出契约开关，恒优先于
-    `--format dot/mermaid/all`；后者只影响 `-o` 落地文件的格式，不能让裸图文本污染 stdout。
+23. **`--json` 与 `--format` 的优先级（A1.2 已修复）**：顶层 `--json` 是输出契约开关。
+    V/C 裁剪后 `--format` 只保留 `text|json`（`dot/mermaid/all` 随可视化层移除）；
     `_write_output()` 在 `--json` 且无 `-o` 时显式拒绝。`eco` 已接入统一 envelope / rc / `-o` / `--dry-run`（A1.1）。
 24. **无 slang 环境的测试行为（A1.4 已修复）**：`test_navisv.py`、`test_single_unit.py` 整模块跳过，
-    `test_elk_viewer.py` 在 `_build_html()` 内跳过；无 slang 时 224 passed / 308 skipped / 0 失败。
-    其余 13 个文件的 `DesignDriver` 引用在 mock 或纯逻辑分支，未加守卫以免误伤纯逻辑测试。
+    （原 `test_elk_viewer.py` 已随可视化层移除）；无 slang 时的具体跳过数见最新 pytest 汇总。
+    其余文件的 `DesignDriver` 引用在 mock 或纯逻辑分支，未加守卫以免误伤纯逻辑测试。
 25. **slang-netlist 输出的跨进程非确定性（外部工具，A2 期间确认）**：同一 RTL 连续两次生成的
     `netlist.json` 字节不同；gpgpum 同一 filelist 用**原代码**两次构建得到 38015 / 38020 条边、
     不同 canonical hash；合成设计中两条并行边的 `location` 会互换。因此「同一真实语料跨进程图指纹

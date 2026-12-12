@@ -73,7 +73,7 @@ def _output_path_error(args):
         if src and os.path.realpath(src) == resolved:
             return f'输出路径不能覆盖输入源文件: {output}'
     ext = os.path.splitext(output)[1].lower()
-    allowed = {'.json', '.dot', '.mmd', '.html', '.svg', '.png'}
+    allowed = {'.json', '.txt'}
     if ext and ext not in allowed:
         return f'不支持的输出扩展名: {ext} (允许: {", ".join(sorted(allowed))})'
     return None
@@ -130,7 +130,7 @@ def design_session(args, prefix='navisv_cli_', *, inputs=None,
     输入二选一、统一构造、``build()``、异常时清理临时目录，并 yield 已构建的 driver。
 
     Args:
-        inputs: 可选的 ``(files, filelist)``，用于已自行校验输入的 handler（如 elk）。
+        inputs: 可选的 ``(files, filelist)``，用于已自行校验输入的 handler。
         normalize_files: 可选回调 ``(args, files, filelist) -> (files, filelist)``，
             供 argparse 位置参数歧义的 handler（如 coverage）修正输入。
         build_kwargs: 透传给 ``build_design_driver``（如 ``cache=False``）。

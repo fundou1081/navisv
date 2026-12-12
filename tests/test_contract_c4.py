@@ -69,13 +69,6 @@ class TestSingleConceptAuthority:
         assert "'PosEdge'" not in source
         assert "'NegEdge'" not in source
 
-    def test_export_risk_dot_names_are_disambiguated(self):
-        risk = (ROOT / 'navisv' / 'graph' / 'risk_analyzer.py').read_text()
-        viz = (ROOT / 'navisv' / 'graph' / 'graphviz_exporter.py').read_text()
-        assert 'def export_risk_dot_from_report(' in risk
-        assert 'def export_risk_dot(' in viz
-        assert 'def export_risk_dot(' not in risk
-
     def test_risk_cli_still_runs_after_rename(self):
         proc = subprocess.run(
             [sys.executable, str(CLI), '--json', 'risk',

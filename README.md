@@ -4,7 +4,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/downloads/)
-[![Tests](https://img.shields.io/badge/tests-869%20passed-brightgreen.svg)](#测试状态)
+[![Tests](https://img.shields.io/badge/tests-468%20passed-brightgreen.svg)](#测试状态)
 
 navisv 将 RTL 设计转化为结构化查询，让 AI Agent 能够直接回答：
 - 这个信号从哪来？到哪去？
@@ -16,9 +16,8 @@ navisv 将 RTL 设计转化为结构化查询，让 AI Agent 能够直接回答�
 
 - **路径追踪** - 两点间完整路径，自动识别时序/组合/条件关系
 - **验证覆盖缺口检测** - 自动发现未覆盖的高风险信号
-- **CDC 跨时钟域分析** - 识别跨时钟域路径、同步器缺失
 - **约束 / CoverGroup / SVA 查询** - 三者交叉验证
-- **多格式可视化** - Graphviz DOT / Mermaid 两重输出，支持 CDC 高亮
+- **跨时钟域路径识别** - 时序报告中的跨时钟域路径分析
 - **Python API + CLI 双接口** - Agent 可编程、设计师可直接调用
 
 ## 📑 目录
@@ -28,7 +27,6 @@ navisv 将 RTL 设计转化为结构化查询，让 AI Agent 能够直接回答�
 - [快速上手](#快速上手)
   - [1. 安装依赖](#1-安装依赖)
   - [2. 5 分钟上手](#2-5-分钟上手)
-  - [2.5 图形可视化 (DOT / Mermaid)](#25-图形可视化-dot--mermaid)
 - [3. Python API (推荐 Agent 使用)](#3-python-api-推荐-agent-使用)
 - [能力总览](#能力总览)
 - [功能一览](#功能一览)
@@ -176,7 +174,7 @@ Python API 对应 `DesignDriver(files, single_unit=True)`；该开关会同时�
 
 include 搜索路径有两种写法，可同时使用：
 
-- `--include DIR` / `-I DIR`：显式传入 slang（全局参数，放在子命令之前；`elk` / `eco` 也接受子命令后的 `-I`）。
+- `--include DIR` / `-I DIR`：显式传入 slang（全局参数，放在子命令之前；`eco` 也接受子命令后的 `-I`）。
 - filelist 里的 `+incdir+DIR` / `-I DIR`：由 slang `-F` 解析；相对路径基于 filelist 所在目录。
 
 两者同时出现时，`-I` 指定的目录先进入搜索路径。当前没有通用的 `--slang-arg` 原样透传参数，新增 slang 开关需要显式接线。
@@ -227,148 +225,6 @@ python3 cli.py --json risk "$SV"                  # 风险分析
 errors / status / scope / params`），`rc` 与 `ok` 一致；诊断日志走 stderr。
 其他命令见 [CLI 命令速查](#cli-命令速查)。
 
-### 2.5 图形可视化 (DOT / Mermaid)
-
-navisv 支持生成带信号关系的可视化图，**每个节点 = 信号，每个边 = 数据/时钟/条件关系**。
-
-```bash
-# ── DOT 格式（Graphviz，适合生成高清 PNG）────────────────────────
-# 1. 风险分析图
-navisv dot design.sv -o /tmp/risk.dot
-dot -Tpng /tmp/risk.dot -Gbgcolor=white -o /tmp/risk.png
-
-# 2. 验证覆盖图
-navisv dot design.sv -s top.fifo -o /tmp/fifo.dot
-dot -Tpng /tmp/fifo.dot -Gbgcolor=white -o /tmp/fifo.png
-
-# 3. CDC 高亮（跨时钟域路径用粉红粗边标注）
-navisv dot design.sv --cdc-highlight -o /tmp/cdc.dot
-
-# ── Mermaid 格式（可直接粘贴到 GitHub / Typora / 飞书）─────────
-navisv mermaid design.sv -o /tmp/design.mmd
-# 或直接输出到标准输出
-navisv mermaid design.sv -s top.submodule --cdc-highlight
-
-# ── 其他分析命令（均支持 --cdc-highlight）──────────────────────
-navisv temporal design.sv --cdc-highlight        # 时序关系图
-navisv risk design.sv --cdc-highlight           # 风险分析图
-```
-
-**布局选项**:
-| 参数 | 效果 |
-|------|------|
-| `--rankdir LR` | 左右排列（默认，输入靠左，输出靠右） |
-| `--rankdir TB` | 上下排列（深图/层级结构） |
-| `--subgraph X` | 只显示指定子模块（过滤节点数量） |
-| `--cluster-depth N` | 模块聚类深度（默认2，即子模块级别） |
-| `--no-legend` | 隐藏图例面板 |
-
-**图例说明:**
-
-| 节点颜色 | 含义 |
-|---------|------|
-| 🔴 红色 | critical (风险≥80) |
-| 🟠 橙色 | high (风险≥60) |
-| 🟡 黄色 | medium (风险≥40) |
-| 🟢 绿色 | low (风险<40) |
-
-| 边样式 | 含义 |
-|--------|------|
-| 🔵 蓝虚线 | 组合逻辑驱动 |
-| 🔴 红粗线 | 寄存器时钟驱动 |
-| 🟠 橙实线 | 条件控制 |
-| ⚡ 粉红粗线 | CDC 跨时钟域路径（需加 `--cdc-highlight`） |
-| ⚪ 虚线 + 跨模块 / `[跨]` | 跨顶层模块路径（DOT/Mermaid/ELK 三视图一致；优先级高于线型语义） |
-
-### 实际测试效果
-
-在真实 UART 控制器项目上测试的图形输出:
-
-**uart_controller 全局视图（完整节点，无限制）**
-![risk-LR](docs/img/UART_risk_LR.png)
-*风险图 LR — 163KB，Input/Output Port 左右对齐，polyline 柔和折线，正方比例*
-
-**子模块分析示例（uart_tx 状态机）**
-```bash
-# 只看 uart_tx 子模块，带 CDC 高亮
-navisv dot design.sv -s uart_controller.uart_tx --cdc-highlight -o /tmp/uart_tx.dot
-dot -Tpng /tmp/uart_tx.dot -Gbgcolor=white -o /tmp/uart_tx.png
-```
-
-**生成命令对照表**:
-
-| 命令 | 输出格式 | 适用场景 |
-|------|---------|---------|
-| `navisv dot` | Graphviz DOT | 高清 PNG、专业报告 |
-| `navisv mermaid` | Mermaid | 快速预览、嵌入文档 |
-| `navisv temporal` | DOT + Mermaid | 时序路径分析 |
-| `navisv risk` | DOT + Mermaid | 风险等级分析 |
-
-| 项目 | 节点数 | risk 图大小 | 特点 |
-|------|--------|-----------|------|
-| UART | ~150 | 163KB | Input/Output Port 左右对齐，正方比例 |
-| pipeline | 75 | 21KB | 轻量快速 |
-| chipsonar | 115 | 44KB | 中等规模 |
-
-**Python API (更灵活):**
-```python
-from navisv import DesignDriver
-from navisv.graph.risk_analyzer import RiskAnalyzer
-from navisv.graph.graphviz_exporter import export_risk_dot, export_risk_mermaid
-
-dd = DesignDriver(['design.sv'], output_dir='/tmp/navisv_out', include_dirs=['./'])
-dd.build()
-
-analyzer = RiskAnalyzer(dd.design_graph, 'top')
-analyzer.analyze()
-
-# DOT (Graphviz) - 适合生成高清图
-dot = export_risk_dot(
-    dd.design_graph,
-    module_prefix='top',
-    max_nodes=100, max_edges=200,
-    rankdir='LR',              # 布局方向: LR/TB/BT/RL
-    cdc_highlight=True,         # CDC 路径高亮
-    show_legend=True,           # 显示图例
-    cluster_depth=2,            # 模块聚类深度
-)
-
-# Mermaid - 适合粘贴到文档
-mmd = export_risk_mermaid(
-    dd.design_graph,
-    module_prefix='top',
-    max_nodes=80,
-    rankdir='LR',
-    cdc_highlight=True,
-)
-
-# 验证覆盖图
-from navisv.graph.verify_mapper import VerifyMapper
-from navisv.graph.graphviz_exporter import export_verify_dot
-mapper = VerifyMapper(dd.design_graph)
-vreport = mapper.analyze('top')
-dot = export_verify_dot(
-    dd.design_graph,
-    module_prefix='top',
-    max_nodes=100,
-    verify_report=vreport,
-    rankdir='LR',
-    cdc_highlight=True,
-    show_legend=True,
-)
-```
-
-| 参数 | 说明 |
-|------|------|
-| `module_prefix` | 模块前缀，按模块筛选节点 |
-| `max_nodes` | 最大节点数，按度数排序裁剪 |
-| `max_edges` | 最大边数，按重要性排序裁剪 |
-| `rankdir` | 布局方向: `LR`（左右，默认）/ `TB`（上下）/ `BT`/`RL` |
-| `cdc_highlight` | `True` 时高亮 CDC 跨时钟域路径（粉红粗边） |
-| `show_legend` | `True` 时显示图例面板（默认） |
-| `cluster_depth` | 模块聚类深度（默认2，子模块级别） |
-| `verify_report` | verify-map 的报告，用于着色覆盖状态 |
-
 ### 3. Python API (推荐 Agent 使用)
 
 ```python
@@ -396,7 +252,7 @@ uvm.get_port_connections()
 
 # 调用图
 call = dd.call_graph
-call.to_mermaid()
+call.get_calls_from('pkg.my_class.body')
 ```
 
 ## 能力总览
@@ -416,13 +272,12 @@ navisv 提供 9 大能力模块，覆盖 RTL 设计分析的完整链路：
 | **调用图** | (Python API) | 函数调用图、fork、randomize 标记 |
 | **SVA 生成** | (Python API) | 从信号关系生成 assert property |
 | **编译检查** | `check` | 快速语法检查 |
-| **时序分析** | `timing` / `fanout` | 时钟域/CDC 分析 |
+| **时序分析** | `timing` / `fanout` | 时钟域/跨时钟域路径分析 |
 | **验证覆盖工作流** | `examples/verify_coverage_workflow.py` | **🔥 杀手级: risk + verify-map 缺口检测** |
 | **时序关系分析** | `temporal` | 自动发现信号间时序约束 |
 | **SVA 时序对齐** | `sva-align` | 检查 SVA 与 RTL 时序一致性 |
 | **验证覆盖率地图** | `verify-map` | SVA + Coverage 叠加在信号图上 |
 | **信号风险分析** | `risk` | 功能+时序复杂度，风险等级评估 |
-| **图形可视化** | `-f dot/mermaid` | **🔥 信号关系图 + 风险/覆盖状态着色** |
 
 ---
 
@@ -578,8 +433,6 @@ for cls in ['my_pkg.my_seq']:
 for f in cg.get_forks('my_pkg.my_seq'):
     print(f'fork {[b["callee"] for b in f["branches"]]} {f["join_type"]}')
 
-# 导出
-print(cg.to_mermaid())
 ```
 
 ```
@@ -815,7 +668,7 @@ dg = dd.design_graph
 # 路径追踪
 result = dg.trace_full_path('top.src', 'top.dst')
 print(result['path'])           # 路径节点
-print(result['summary'])        # 置信度/时钟域/CDC
+print(result['summary'])        # 置信度/跳数/时钟域
 
 # 信号信息
 info = dg.get_signal_info('top.clk')
@@ -909,133 +762,8 @@ forks = cg.get_forks('pkg.my_class')
 for f in forks:
     print(f'fork {f["join_type"]}: {[b["callee"] for b in f["branches"]]}')
 
-# 导出
-dot = cg.to_dot()
-mermaid = cg.to_mermaid()
+# 调用关系可直接结构化查询（无图导出）
 ```
-
----
-
-## 🎨 交互式可视化 (navisv elk)
-
-`navisv elk` 用 [elkjs](https://github.com/kieler/elkjs) (Eclipse Layout Kernel 的 JS 实现) 做交互式可视化。输出可以是:
-
-- **HTML** (默认): 自包含 viewer, 带 bundled elkjs (~1.6MB), 离线可用, file:// 协议能开
-- **SVG**: 静态 SVG, 可贴到文档里
-- **PNG**: SVG → rsvg-convert → 1600px 宽
-- **JSON**: ELK JSON dump (给高级用户调 elkjs 客户端)
-
-### 快速上手
-
-```bash
-# 默认: dataflow view, HTML viewer, 纯数据流 (过滤 CLOCK/RESET/FF-update 边)
-navisv elk design.sv
-
-# 输出 PNG (适合贴到 issue / 文档)
-navisv elk design.sv -o out.png
-
-# 关闭 FF-update 边过滤 (跟 Stage 2.7 行为一致, 显示全部边)
-navisv elk design.sv --no-filter-clock-reset
-
-# 控制流视图 (always_ff / case / if)
-navisv elk design.sv --view controlflow
-
-# 模块架构视图
-navisv elk design.sv --view modules
-
-# TOP 方向 (上下布局)
-navisv elk design.sv -d DOWN -o out.svg
-```
-
-### HTML viewer 交互功能
-
-打开生成的 `.html` 后:
-
-1. **搜索框**: 输入子串 (case-insensitive), 命中节点橙色高亮
-2. **节点类型过滤器**: Port / State / Operator / Literal 复选框, 取消勾选淡出
-3. **CDC toggle 按钮**: 开关跨时钟域边高亮 (off 时淡出, on 时红色加粗)
-4. **点击节点/边**: 底部 info 面板显示完整属性 (kind, direction, file, line, timing 等)
-
-### counter.sv 例子
-
-```bash
-$ navisv elk tests/fixtures/elk_counter.sv -o counter.png
-✅ ELK 输出: counter.png
-  view: dataflow
-  filter_clock_reset: True
-  direction: RIGHT
-  children: 10
-  edges: 11
-  filtered_edges: 4
-  orphan_nodes_removed: 1
-```
-
-效果:
-
-![counter.sv navisv elk dataflow view](examples/counter_dataflow.png)
-
-输入端口 (clk, rst_n, enable) 垂直对齐在最左列, count State 在右, 中间是 operators (`!`, `if`, `<=`, `+`, merge, merge) 和 4'b0 literal。
-
-### 3 种视图对比
-
-| 视图 | CLI flag | elkjs 算法 | 数据来源 | 何时用 |
-|------|---------|-----------|---------|--------|
-| **dataflow** | `--view dataflow` (默认) | `layered` (RIGHT) | `GraphBuilder` + operator/literal 节点 | 看信号怎么从 A 流到 B |
-| **controlflow** | `--view controlflow` | `layered` | 关闭 FF 边过滤 | 看 always_ff 触发链 |
-| **modules** | `--view modules` | `layered` | 复用 dataflow | 看模块层级 |
-
-> C5 口径：controlflow / modules 尚未提供独立边语义，输出中 `view_semantics=dataflow-reuse` 明示复用关系。
-
-### 9 个选项详解
-
-```
-navisv elk <file.sv> [options]
-
-位置参数:
-  file                                       SV 设计文件
-
-选项:
-  --view {dataflow,controlflow,modules}      默认: dataflow
-  --output/-o <path.{html,svg,png,json}>     默认: <basename>.elk.html
-  --filter-clock-reset/--no-filter-clock-reset  默认: 开 (纯数据流)
-  --max-nodes <int>                          默认: 500
-  --scope <module.path>                      子模块聚焦
-  --cdc-highlight                            高亮跨时钟域
-  --direction {RIGHT,DOWN,LEFT,UP}           默认: RIGHT
-  --include/-I <dir>                         slang include 路径
-  --preserve-operators/--no-preserve-operators  默认: 开 (Stage 2.5)
-```
-
-### Python API
-
-```python
-from navisv.graph.graph_builder import GraphBuilder
-from navisv.graph.elk_exporter import ElkExporter
-from navisv.tools.elk_layout import run_layout_and_render
-
-gb = GraphBuilder(ast, nl, ast_json_path='ast.json',
-                  source_files=['design.sv'], preserve_operators=True)
-gb.build()
-
-exporter = ElkExporter(
-    view='dataflow',
-    filter_clock_reset=True,
-    cdc_highlight=True,
-    max_nodes=500,
-).from_graph_builder(gb)
-
-# 输出 HTML (1.6MB, 带 bundled elkjs)
-exporter.export_html('/tmp/out.html')
-
-# 输出 SVG/PNG (走 run_layout_and_render)
-from navisv.tools.elk_layout import run_elk_layout
-from navisv.tools.render_svg import render_svg
-elk_json = exporter.to_elk_json()
-positioned = run_elk_layout(elk_json, direction='RIGHT')
-svg = render_svg(positioned, title='my design', subtitle='...')
-```
-
-详见 [docs/ELKJS_SPEC.md](./docs/ELKJS_SPEC.md) 和 [docs/ELKJS_PLAN.md](./docs/ELKJS_PLAN.md)。
 
 ---
 
@@ -1068,15 +796,6 @@ navisv check design.sv                           # 语法检查
 navisv check -F filelist.f                       # filelist 检查
 navisv check --single-unit a.svh b.sv            # 跨文件宏/真实设计
 
-# 交互式可视化 (elkjs)
-navisv elk design.sv                             # HTML viewer (默认 dataflow)
-navisv elk design.sv -o out.png                  # PNG (rsvg-convert)
-navisv elk design.sv -o out.svg --direction DOWN # SVG, 上下布局
-navisv elk design.sv --view controlflow          # 控制流视图
-navisv elk design.sv --view modules              # 模块架构视图
-navisv elk design.sv --no-filter-clock-reset     # 显示全部边 (含 FF-update)
-navisv elk design.sv --cdc-highlight             # 高亮跨时钟域
-
 # 风险/覆盖
 navisv risk design.sv                            # 风险分析（省略 --module 统计全图）
 navisv risk design.sv --module top.cpu           # 限定模块前缀，同时打印全图/当前范围计数
@@ -1088,8 +807,6 @@ navisv coverage design.sv top.reg                # 条件覆盖分析
 navisv capabilities --json                       # 机器可读能力清单 + 显式不支持项
 navisv capabilities trace                        # 查询单个 op 是否支持
 navisv --json <command>                          # JSON 输出（错误含 candidates/status）
-navisv dot design.sv -o graph.dot --dry-run      # 预览写操作，不落盘
-navisv --json dot design.sv                      # scope 里带视图裁剪口径
 ```
 
 ### JSON envelope（C0）
@@ -1135,19 +852,16 @@ rc=1（此前为 0）。
 **口径与只读安全（C5）**：
 
 - `-o` / `--dry-run` 可写在子命令前或后；输出路径在参数解析后立即校验，
-  不能覆盖任一输入源文件/filelist，扩展名白名单 `.json/.dot/.mmd/.html/.svg/.png`，
+  不能覆盖任一输入源文件/filelist，扩展名白名单 `.json/.txt`，
   违例返回 `E_INVALID_REQUEST` + rc=1；`--dry-run` 只打印预览不写盘。
-- `dot` / `mermaid --json` 的 `envelope.scope` 声明 `mode=bounded-view`、
-  `truncated`、`truncation_reason` 与节点/边覆盖率（默认 200 节点 / 500 边）。
 - 路径结果的 `mode` 为封闭集合 `structural` / `data` / `none` / `unknown`，
   `source` 标明证据来源；`verify-map` 的名称猜测改由
   `coverage_mode=name-heuristic` + `coverage_hint` 表达，`eco` 的模块名猜测标
-  `Change.module_guessed`；`elk --view controlflow/modules` 在输出中声明
-  `view_semantics=dataflow-reuse`。
+  `Change.module_guessed`。
 
 **确定性与证据（C6）**：`--json` 输出按 key 排序并拒绝集合类无序容器；缓存 key
 基于文件字节内容（含 include 头文件），`touch` 不改变命中结果；缓存日志只走 stderr，
-stdout 是纯 envelope。不同 `PYTHONHASHSEED` 下 `registers` / `dot --json` 逐字节一致。
+stdout 是纯 envelope。不同 `PYTHONHASHSEED` 下 `registers` 逐字节一致。
 规范化图指纹见 `scripts/check_graph_fingerprint.py` 与
 `docs/graph_fingerprint_baseline.json`；所有规模/覆盖宣称的复现命令与证据等级见
 [docs/CLAIMS.md](docs/CLAIMS.md)（真实语料相关宣称仍标 `unverified`）。
@@ -1249,11 +963,10 @@ slang / slang-netlist
 
 ## 测试状态
 
-全量：**869 passed**（`python3 -m pytest -q`，2026-12）。
+全量：**468 passed**（`python3 -m pytest -q`，2026-12；可视化层与 CDC 移除后）。
 
 | 模块 | 测试文件 | 数量 |
 |------|---------|------|
-| ELK 可视化（viewer + exporter + CLI + 渲染） | `test_elk_viewer` / `test_elk_exporter` / `test_cli_elk` / `test_render_svg` | 389 |
 | 设计/驱动集成（UART fixture、错误处理） | `test_navisv` / `test_netlist_driver_error` | 57 |
 | 约束 + CoverGroup（解析/一致性/质量/条件） | `test_constraint_graph` / `test_covergroup` / `test_cg_constraint_check` / `test_cg_quality` / `test_true_condition` | 106 |
 | 信号解析与错误契约 | `test_signal_resolution` | 32 |
@@ -1265,7 +978,7 @@ slang / slang-netlist
 | 清理与文档一致性 | `test_f4_cleanup` | 17 |
 | 输出契约 / 失败语义 / 命令面棘轮 | `test_contract_envelope` | 20 |
 | 四态结果与降级可观测 | `test_contract_c2` | 11 |
-| 能力边界与已知限制 | `test_capabilities` | 7 |
+| 能力边界与已知限制（可视化/CDC 已移除） | `test_capabilities` | 7 |
 | canonical ID 与单一概念权威 | `test_contract_c4` | 9 |
 | 口径字段 / 只读安全 / hint≠conclusion | `test_contract_c5` | 12 |
 | 确定性 / 证据台账 / 内容 hash 缓存 | `test_contract_c6` | 14 |
@@ -1276,7 +989,7 @@ slang / slang-netlist
 | A1 契约收口 / 输出契约 / 无假成功 | `test_eco_contract`, `test_output_contract`, `test_no_false_success` | 11 |
 | A2 热路径索引 / PathTracer 复用 / 缓存快路径 | `test_a2_hotpath` | 6 |
 | A3 运行时分层 / 统一建图 runner / 边类型常量 | `test_a3_runtime` | 6 |
-| A4 安全拆分 / 共享索引 / DOT 归属统一 | `test_a4_dot_export`, `test_a4_path_index`, `test_a4_report_split` | 14 |
+| A4 安全拆分 / 共享索引 / 报告纯函数 | `test_a4_path_index`, `test_a4_report_split` | 10 |
 
 > 修复历史见 [docs/FIX_PLAN_2026-12-04.md](docs/FIX_PLAN_2026-12-04.md)（F0–F4 执行记录）。
 
@@ -1323,8 +1036,8 @@ navisv/
 │   └── probe_graph_health.py       # 图健康诊断（孤儿/重复段/alias）
 └── tests/
     ├── sv/                         # 测试用 SV 文件
-    ├── fixtures/                   # 合成 RTL fixture（elk_counter / test_sva 等）
-    └── test_*.py                   # 869 个测试（见「测试状态」）
+    ├── fixtures/                   # 合成 RTL fixture（counter / test_sva 等）
+    └── test_*.py                   # 468 个测试（见「测试状态」）
 ```
 
 ## 环境要求

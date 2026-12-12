@@ -53,13 +53,6 @@ class TestJsonDeterminism:
         assert first.stdout.lstrip().startswith(b'{')
         assert b'[cache' not in first.stdout
 
-    def test_dot_json_is_stable_across_hash_seeds(self):
-        first = _run('--json', 'dot', str(COUNTER), hash_seed=3)
-        second = _run('--json', 'dot', str(COUNTER), hash_seed=777)
-        assert first.returncode == second.returncode == 0, first.stderr
-        assert first.stdout == second.stdout
-
-
 class TestContentHashCache:
     def test_touch_does_not_change_key(self, tmp_path):
         src = tmp_path / 'a.sv'

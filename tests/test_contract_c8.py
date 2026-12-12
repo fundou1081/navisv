@@ -89,7 +89,8 @@ class TestReviewRemediation:
             assert raw not in source, raw
         import inspect
         assert 'format_cli_json' in inspect.getsource(cli.run_ast)
-        assert 'if args.json:' in inspect.getsource(cli.run_elk)
+        # V 树裁剪：run_elk 已移除；改用保留的 run_risk 锁定 envelope 出口。
+        assert 'format_cli_json' in inspect.getsource(cli.run_risk)
         assert 'if args.json:' in inspect.getsource(cli.run_tools)
         assert 'if args.json:' in inspect.getsource(cli.run_cache)
 
