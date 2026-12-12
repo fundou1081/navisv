@@ -6,7 +6,7 @@
 >
 > **结构**：第一部分「现状与待办」是唯一需要日常跟踪的主干；第二/三/四部分是已完成历史的
 > 归档证据（保留行号、commit、测试数，供追溯，不再更新）。
-> 最近一次整理：2026-12-13——V/C 裁剪执行完成，待办主干改为 P2-2 与时序；V/C/X 树归档。
+> 最近一次整理：2026-12-13——P2-2 covergroup 代码生成完成，待办主干只剩时序；V/C/X 树归档。
 
 ---
 
@@ -16,25 +16,30 @@
 
 | 项 | 值 |
 |---|---|
-| 全量测试 | **468 passed**（V/C 裁剪从 896 下调；删 10 模块 + 6 测试文件 + 混合测试逐项拆改） |
+| 全量测试 | **477 passed**（V/C 裁剪后 468 + P2-2 新增 9） |
 | 门禁 | `check_all` / `check_completion` / `check_command_surface` / `check_graph_fingerprint` / gpgpum `check_real_corpus --expect-fixed` 全部 rc=0；`git diff --check` 干净 |
 | 工作树 | 干净 |
 | 本地 vs origin | 本地有未 push 的提交（以 `git log --oneline origin/main..main` 为准；push 需用户授权） |
 | 测试环境 | 必须用 `/Users/fundou/miniconda3/bin/python3.11`（默认 python3 3.13 无 pytest） |
 
-## 1.2 待办顺序（V/C 裁剪完成后，2026-12-13）
+## 1.2 待办顺序（P2-2 完成后，2026-12-13）
 
-> V/C 已执行完毕（见下方归档）；下一步 `P2-2`，其后「时序相关内容」（范围待用户细化）。
+> P2-2 与 V/C 均已执行完毕（见下方归档）；主干只剩「时序相关内容」（范围待用户细化）。
 
-- [ ] **P2-2 约束 → Covergroup 代码生成**（下一步）
-  - 现状：只有文本建议，`conditions_to_coverage_suggestions()` 不存在。
-  - 目标：新增该函数，输出**可直接粘贴的 covergroup 代码段**。
-  - 验收口径待定：语法正确性如何验证（NEXT_PLAN 待讨论项 2）。
-  - 落点：coverage / cvar / ccons 相关模块，不碰 V/C 树涉及的文件。
-
-- [ ] **时序相关内容**（范围待用户细化）
+- [ ] **时序相关内容**（下一步，范围待用户细化）
   - 已知候选（来自 NEXT_PLAN）：长组合链层级量化、高扇出网络量化增强。
-  - V/C 裁剪已完成、命令面已稳定（图输出分支已剥离，只留 text/json），现可安全推进。
+  - 命令面已稳定（26 条，图输出分支已剥离，只留 text/json），现可安全推进。
+
+### P2-2 — 已完成归档（2026-12-13，本轮）
+
+- [x] **P2-2 约束 → Covergroup 代码生成**
+  - 新增 `navisv/graph/coverage_analyzer.py::conditions_to_coverage_suggestions()`，
+    把 navisv 条件记录转成可粘贴 SystemVerilog covergroup（coverpoint/cross + 条件注释）。
+  - 词法抽取只取信号表达式：过滤 `2'b00` 等字面量、SV 关键字与采样 clock；标识符重名自动加后缀。
+  - `CoverageAnalyzer.suggest_coverage_code(signal)` 走公开 `get_condition_coverage()`，无私有字段访问。
+  - CLI 在既有 `coverage` 命令加 `--emit-covergroup` / `--covergroup-clock`，不新增命令；
+    JSON 输出放在 `result.covergroup_suggestion.code`。
+  - 回归 `tests/test_p22_coverage_codegen.py` 9 项；生成代码由 slang 编译验证 rc=0。
 
 ### V/C 裁剪 — 已完成归档（2026-12-13，本轮）
 
@@ -150,6 +155,10 @@
 
 # 更新日志
 
+- 2026-12-13：**P2-2 完成**——新增 `conditions_to_coverage_suggestions()` 与
+  `CoverageAnalyzer.suggest_coverage_code()`，把条件转为可粘贴 covergroup；CLI 在 `coverage`
+  命令加 `--emit-covergroup` / `--covergroup-clock`（命令面保持 26 条）。新增 9 项回归，
+  生成代码 slang 编译验证 rc=0；全量 477 passed。NEXT_PLAN / DEVELOPMENT_CHECKLIST / README / CLAIMS 同步。
 - 2026-12-13：**V/C 裁剪执行完成**——用户 12-11 决策、本轮要求执行。删除可视化层（dot/mermaid/elk
   三命令 + 10 模块 + 6 测试文件）与 CDC（cdc 命令 + cdc_analyzer + eco cdc 模式 + --cdc-highlight），
   四条保留命令剥离图输出只留 text/json；命令 30→26。CDC ≠ 时序边界守住（clock-stats/timing/temporal/

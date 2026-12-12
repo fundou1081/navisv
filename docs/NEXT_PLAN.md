@@ -7,7 +7,7 @@
 > **2026-12-13 决策更新（优先级高于下方历史表格）**：
 > - 可视化层（DOT/Mermaid/ELK/SVG/viewer）**已彻底移除**；CDC 相关功能**已移除**；RTL diff（P3-1）**不做**。
 >   V/C 裁剪已于 2026-12-13 执行完成：命令 30→26，全量 468 passed，详见 `plantree.md` 更新日志。
-> - 后续聚焦顺序：**P2-2（下一步，covergroup 代码生成）→ 时序相关内容**。P2-4 已完成。
+> - 后续聚焦顺序：**P2-2（covergroup 代码生成）已完成 → 接下来时序相关内容**。P2-4 已完成。
 > - 注意：`clock-stats`、clock/timing 常量、temporal/timing/fanout/sva-align 属**时序**，不在移除范围。
 > - 下方表格保留历史原貌供追溯；其中"可视化/CDC ✅"的现状列已过时，以本决策块为准。
 
@@ -51,7 +51,7 @@
 | 需求 | 现状 | 目标 |
 |------|------|------|
 | 指出无覆盖的高风险路径 | ✅ verify-map 已实现 | 已有，保持 |
-| 约束 → Coverage 建议 | ❌ 仅有文本建议；`conditions_to_coverage_suggestions` 不存在 | 实现可粘贴的 covergroup 代码生成 |
+| 约束 → Coverage 建议 | ✅ P2-2 已提供 `conditions_to_coverage_suggestions()`，输出可粘贴 covergroup 代码 | 保持；CLI 用 `coverage --emit-covergroup` 调用 |
 
 ### 5. 可视化 & 自动化（可视化 2026-12-11 决策整体移除）
 
@@ -89,9 +89,12 @@
 - 路径跨模块时边用虚线：DOT / Mermaid（`-.->`，CDC 为 `-.-`）/ ELK（viewer+SVG dashed）全部实现
 - 判定口径统一到 `navisv/path_utils.is_cross_module`，17 项回归见 `tests/test_p21_cross_module.py`
 
-**⑤ 约束 → Coverage 代码生成 (P2-2)**
-- 现状：只有文本建议，`conditions_to_coverage_suggestions()` 尚不存在
-- 目标：新增该函数，输出可直接粘贴的 covergroup 代码段
+**⑤ 约束 → Coverage 代码生成 (P2-2) — 已完成 2026-12-13**
+- 已新增 `navisv.graph.coverage_analyzer.conditions_to_coverage_suggestions()`，
+  输出可粘贴的 covergroup 代码段（coverpoint/cross + 条件注释）。
+- CLI：`navisv coverage <file> <signal> --emit-covergroup [--covergroup-clock clk]`；
+  JSON 结果放在 `result.covergroup_suggestion.code`。
+- 生成代码由 slang 编译回归验证；纯函数不访问私有字段。
 
 **⑥ 边层级标注 (P2-4, 新增) — 已完成 2026-12-11**
 - 载体因可视化层移除改为文本 + JSON：`trace`/`batch-trace` 的每条路径节点 `edge.hop_index`（1-based 跳序），
@@ -107,7 +110,7 @@
 ## 待讨论
 
 1. ~~**CDC 路径列表**: 要不要加"安全级别"？(SAFE/UNSAFE/CRITICAL)~~ — 2026-12-11 CDC 整体移除，作废。
-2. **约束 → Coverage**: 输出形式是"文本建议"还是"可直接运行的 covergroup 代码"？后者需要语法正确性验证。→ **P2-2 下一步要做**
+2. ~~**约束 → Coverage**: 输出形式是"文本建议"还是"可直接运行的 covergroup 代码"？~~ → **P2-2 已完成**：输出代码段，slang 编译验证。
 3. **跨模块路径**: 判定口径 `is_cross_module` 保留；图上的跨模块标注随可视化移除，跳数标注改由文本/JSON 承载（P2-4 已完成）。
 4. ~~**图的自动化**: CI 自动更新 PNG 并推送 GitHub Pages~~ — 可视化层移除，作废。
 
@@ -127,5 +130,5 @@
 | uncertain 标记 | ✅ | ✅ |
 | 跨模块路径 | ✅ | P2-1 已完成；三视图标注随可视化移除，`is_cross_module` 判定保留 |
 | 条件 TRUE/FALSE | ✅ | ✅ |
-| Coverage 建议代码 | ❌ | P2-2 |
+| Coverage 建议代码 | ✅ P2-2 已生成可粘贴 covergroup | ✅ |
 | 图自动化 | ✅ | 可视化层整体移除 |

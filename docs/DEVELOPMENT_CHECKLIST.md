@@ -45,11 +45,12 @@
 - [x] 测试: `tests/test_p21_cross_module.py` 17 项（三视图 + 判定口径 + 非跨模块字节不变）；
       历史 chipsonar 5 条跨模块边 / 27 个边界节点记录保留
 
-### P2-2: 约束 → Coverage 代码生成
-- [ ] 从"文本建议"升级为"可直接运行的 covergroup 代码段"
-- [ ] 代码段语法正确性验证 (可用 slang 检查)
-- [ ] 新增 CLI: `navisv coverage-suggest <signal> --format code`
-- [ ] 测试: 真实 constraint 提取
+### P2-2: 约束 → Coverage 代码生成（2026-12-13 完成）
+- [x] 从"文本建议"升级为"可直接粘贴的 covergroup 代码段"
+- [x] 代码段语法正确性验证：生成结果包在 wrapper module 中由 slang 编译通过
+- [x] CLI: `navisv coverage <file> <signal> --emit-covergroup [--covergroup-clock clk]`
+      （JSON 放 `result.covergroup_suggestion.code`，不新增命令）
+- [x] 测试: 条件词法抽取、字面量/时钟过滤、重名消歧、空输入、CLI text/json、slang 编译
 
 ### P2-3: Risk 图加 confidence 标签
 - [x] `export_risk_dot`: uncertain 节点 `doubleoctagon` + 橙色 + `F=0 T=0 ?` 标签

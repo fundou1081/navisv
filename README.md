@@ -4,7 +4,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/downloads/)
-[![Tests](https://img.shields.io/badge/tests-468%20passed-brightgreen.svg)](#测试状态)
+[![Tests](https://img.shields.io/badge/tests-477%20passed-brightgreen.svg)](#测试状态)
 
 navisv 将 RTL 设计转化为结构化查询，让 AI Agent 能够直接回答：
 - 这个信号从哪来？到哪去？
@@ -802,12 +802,17 @@ navisv risk design.sv --module top.cpu           # 限定模块前缀，同时�
 navisv fanin-cone design.sv top.reg              # fan-in 锥
 navisv batch-trace design.sv pairs.txt           # 批量路径追踪
 navisv coverage design.sv top.reg                # 条件覆盖分析
+navisv coverage design.sv top.reg --emit-covergroup  # 附带可粘贴 covergroup 建议
 
 # 通用
 navisv capabilities --json                       # 机器可读能力清单 + 显式不支持项
 navisv capabilities trace                        # 查询单个 op 是否支持
 navisv --json <command>                          # JSON 输出（错误含 candidates/status）
 ```
+
+`coverage --emit-covergroup` 会把条件记录转成可粘贴的 SystemVerilog covergroup
+（coverpoint/cross + 原始条件注释）；采样时钟默认 `clk`，可用 `--covergroup-clock` 覆盖。
+JSON 模式下代码在 `result.covergroup_suggestion.code`。
 
 ### JSON envelope（C0）
 
@@ -963,7 +968,7 @@ slang / slang-netlist
 
 ## 测试状态
 
-全量：**468 passed**（`python3 -m pytest -q`，2026-12；可视化层与 CDC 移除后）。
+全量：**477 passed**（`python3 -m pytest -q`，2026-12；V/C 裁剪后 468 + P2-2 新增 9）。
 
 | 模块 | 测试文件 | 数量 |
 |------|---------|------|
@@ -990,6 +995,7 @@ slang / slang-netlist
 | A2 热路径索引 / PathTracer 复用 / 缓存快路径 | `test_a2_hotpath` | 6 |
 | A3 运行时分层 / 统一建图 runner / 边类型常量 | `test_a3_runtime` | 6 |
 | A4 安全拆分 / 共享索引 / 报告纯函数 | `test_a4_path_index`, `test_a4_report_split` | 10 |
+| P2-2 条件 → covergroup 代码生成 | `test_p22_coverage_codegen` | 9 |
 
 > 修复历史见 [docs/FIX_PLAN_2026-12-04.md](docs/FIX_PLAN_2026-12-04.md)（F0–F4 执行记录）。
 
@@ -1037,7 +1043,7 @@ navisv/
 └── tests/
     ├── sv/                         # 测试用 SV 文件
     ├── fixtures/                   # 合成 RTL fixture（counter / test_sva 等）
-    └── test_*.py                   # 468 个测试（见「测试状态」）
+    └── test_*.py                   # 477 个测试（见「测试状态」）
 ```
 
 ## 环境要求

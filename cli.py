@@ -513,6 +513,10 @@ def main():
     p.add_argument('--filelist', '-F', help='filelist 文件路径 (与 file 互斥)')
     add_single_unit_option(p)
     p.add_argument('signal', nargs='?', help='信号路径 (省略则批量分析)')
+    p.add_argument('--emit-covergroup', action='store_true',
+                   help='单信号模式下附带可粘贴的 covergroup 代码 (P2-2)')
+    p.add_argument('--covergroup-clock', default='clk',
+                   help='covergroup 采样时钟 (默认 clk)')
 
     # navisv dot <file>
     # navisv check <file> or <filelist>
@@ -920,6 +924,21 @@ def run_fanout(args):
         return {'success': True, 'loads': loads}
 def run_coverage(args):
     """条件覆盖率分析"""
+    # 与 design_session 的回调同口径：coverage 的 file/signal 都是位置参数，
+    # 先做一次归一化再判断 --emit-covergroup，避免把信号误判成缺失。
+    if not getattr(args, 'filelist', None):
+        files, _ = _coverage_normalize(
+            args,
+            list(getattr(args, 'file', []) or []),
+            None,
+        )
+        args.file = files
+
+    if getattr(args, 'emit_covergroup', False) and not getattr(args, 'signal', None):
+        return report_failure(
+            args, '--emit-covergroup 需要指定单个 signal', E_INVALID_REQUEST
+        )
+
     errors = check_tools()
     if errors:
         return report_failure(args, '; '.join(errors), E_TOOL_UNAVAILABLE)
@@ -932,7 +951,18 @@ def run_coverage(args):
             signal = resolve_cli_signal(dg, args.signal)
             coverage = dg.get_condition_coverage(signal)
 
+            suggestion = None
+            if getattr(args, 'emit_covergroup', False):
+                from navisv.graph.coverage_analyzer import conditions_to_coverage_suggestions
+                suggestion = conditions_to_coverage_suggestions(
+                    coverage['conditions'],
+                    signal=signal,
+                    clock=getattr(args, 'covergroup_clock', 'clk'),
+                )
+
             if args.json:
+                if suggestion is not None:
+                    coverage = dict(coverage, covergroup_suggestion=suggestion)
                 print(format_cli_json(args, coverage))
             else:
                 sig = args.signal.split('.')[-1]
@@ -953,6 +983,13 @@ def run_coverage(args):
                 if coverage['warnings']:
                     print(f"\n  警告:")
                     for w in coverage['warnings']:
+                        print(f"    ⚠️ {w}")
+
+                if suggestion is not None:
+                    print(f"\n  Covergroup 建议:")
+                    if suggestion['code']:
+                        print(suggestion['code'].rstrip())
+                    for w in suggestion['warnings']:
                         print(f"    ⚠️ {w}")
         else:
             # 批量分析
