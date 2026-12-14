@@ -168,6 +168,38 @@ class DesignGraph:
         """返回所有边(去重)"""
         return list(self.graph.edges())
 
+    # ============================================
+    # Interface / modport 元数据（M1）
+    # ============================================
+
+    def get_interface_model(self) -> Dict[str, Any]:
+        """返回 AST 提取的 interface/modport 模型（纯字典副本）。
+
+        没有 interface 的设计返回空结构；不要求 slang 运行时仍可用。
+        """
+        raw = self.graph.graph.get('interface_model') or {}
+        return {
+            'interfaces': dict(raw.get('interfaces') or {}),
+            'bindings': list(raw.get('bindings') or []),
+            'unresolved_bindings': list(raw.get('unresolved_bindings') or []),
+        }
+
+    def get_interface_bindings(self) -> List[Dict[str, Any]]:
+        """返回所有模块实例 → modport 的绑定记录。"""
+        return self.get_interface_model()['bindings']
+
+    def is_interface_cross_module(self, src: str, dst: str) -> bool:
+        """两端是否为同一 interface 的不同 modport 视图。"""
+        raw = self.graph.graph.get('interface_model') or {}
+        for iface_path, info in (raw.get('interfaces') or {}).items():
+            views: Dict[str, str] = {}
+            for mp_name, mp in (info.get('modports') or {}).items():
+                for signal in (mp.get('ports') or {}):
+                    views[f'{iface_path}.{mp_name}.{signal}'] = mp_name
+            if src in views and dst in views:
+                return views[src] != views[dst]
+        return False
+
     def resolve_path_alias(self, path: str) -> str:
         """把旧 id / 重复前缀 id 解析为图中的规范 id。
 
@@ -1017,6 +1049,22 @@ class DesignGraph:
                         'path': path,
                         'location': loc
                     })
+
+        # M1: 接口/modport 元数据（没有接口设计时为空字典，保持旧输出形状）
+        if self.graph.has_node(signal):
+            attrs = self.graph.nodes[signal]
+            if attrs.get('is_interface_signal'):
+                result['interface'] = {
+                    key: attrs.get(key)
+                    for key in ('interface', 'interface_signal', 'modport',
+                                'modport_direction', 'bound_instance',
+                                'is_interface_view')
+                    if attrs.get(key) is not None
+                }
+            if attrs.get('is_interface_view'):
+                base = attrs.get('interface_signal')
+                if base and self.graph.has_node(base):
+                    result['interface']['base_signal'] = base
 
         # 处理 AST conditions
         if source in ('ast', 'both'):

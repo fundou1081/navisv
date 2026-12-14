@@ -804,6 +804,16 @@ def run_trace(args):
                     hop = (n.get('edge') or {}).get('hop_index')
                     segments.append(f"{name}[hop={hop}]" if hop is not None else name)
                 print(f"\n路径 ({hops} 跳): {' → '.join(segments)}")
+                # M1: 接口绑定走的是哪组 modport，文本与 JSON 保持一致。
+                interface_hops = []
+                for n in result['path']:
+                    edge = n.get('edge') or {}
+                    if edge.get('via') == 'interface':
+                        label = f"{edge.get('interface')} ({edge.get('modport')})"
+                        if label not in interface_hops:
+                            interface_hops.append(label)
+                if interface_hops:
+                    print(f"经接口: {' → '.join(interface_hops)}")
                 print(f"成功: ✅")
                 print(f"跳数 (边数): {hops}  |  节点数: {result['summary'].get('path_length', len(result['path']))}")
                 print(f"寄存器数: {result['summary'].get('register_count', 0)}")

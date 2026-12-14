@@ -18,6 +18,7 @@ from navisv.parsers import ASTParser, NetlistParser, NetlistNode, NetlistEdge
 from navisv.graph.condition_annotator import ConditionAnnotator
 from navisv.graph.ast_analyzer import ASTAnalyzer
 from navisv.path_utils import normalize_path
+from navisv.graph.interface_model import extract_interface_model
 
 
 # (Stage 2.6) slang AST op 枚举 → 人类可读符号
@@ -1117,7 +1118,13 @@ class GraphBuilder:
                         self._edge_attrs[(cond_signal, target_path, key)] = attr
 
     def _extract_interface_info(self):
-        """从图节点推断 interface/modport 信息"""
+        """从 AST 提取 interface 实例与 modport 绑定，落到节点/边属性。
+
+        M1: 精确按 interface 实例路径标注，不再把任意无 kind 节点都当作接口信号。
+        interface 基信号节点与 modport 视图节点之间的既有边被显式标记为
+        ``via='interface'`` / ``cross_module=True``，供路径追踪与影响分析识别。
+        不新增图节点或图边，拓扑与边数保持不变。
+        """
         if not self.ast_json_path or not os.path.exists(self.ast_json_path):
             return
         import json as json_mod
@@ -1127,18 +1134,66 @@ class GraphBuilder:
         except (json_mod.JSONDecodeError, IOError):
             return
 
-        modport_defs = self._collect_modport_defs(ast_data)
-        if not modport_defs:
-            return
+        model = extract_interface_model(ast_data)
+        self.interface_model = model
+        self.graph.graph['interface_model'] = model.to_dict()
 
-        for path, data in self.graph.nodes(data=True):
-            kind = data.get('kind', '')
-            if kind in ('', '?'):
+        for iface_path, info in model.interfaces.items():
+            for signal in info.signals:
+                base = info.signal_path(signal)
+                if base not in self.graph:
+                    continue
+                data = self.graph.nodes[base]
                 data['is_interface_signal'] = True
-                for addr, modports in modport_defs.items():
-                    if modports:
-                        data.setdefault('modports', modports)
-                        break
+                data['interface'] = iface_path
+                data['interface_signal'] = signal
+                if data.get('kind') in ('', '?', None):
+                    data['kind'] = 'Interface'
+                data['modports'] = {
+                    name: dict(mp.ports) for name, mp in info.modports.items()
+                }
+
+            for binding in model.bindings_for_interface(iface_path):
+                for signal, direction in binding.ports.items():
+                    view = info.view_path(binding.modport, signal)
+                    if view not in self.graph:
+                        continue
+                    data = self.graph.nodes[view]
+                    data['is_interface_signal'] = True
+                    data['is_interface_view'] = True
+                    data['interface'] = iface_path
+                    data['interface_signal'] = info.signal_path(signal)
+                    data['modport'] = binding.modport
+                    data['modport_direction'] = direction
+                    data['bound_instance'] = binding.instance
+
+                    # 只标记 netlist 已经产生的边，不凭空造路径。
+                    base = info.signal_path(signal)
+                    for src, dst in ((view, base), (base, view)):
+                        if not self.graph.has_edge(src, dst):
+                            continue
+                        for edge_data in self.graph[src][dst].values():
+                            edge_data.update(
+                                via='interface',
+                                interface=iface_path,
+                                modport=binding.modport,
+                                interface_signal=signal,
+                                modport_direction=direction,
+                                cross_module=True,
+                                relation=edge_data.get('relation') or 'interface',
+                            )
+
+        if not model.interfaces:
+            # 兼容无法从 AST 解析出实例树的 payload：保留旧的无主 modport 标注。
+            modport_defs = self._collect_modport_defs(ast_data)
+            if modport_defs:
+                for path, data in self.graph.nodes(data=True):
+                    if data.get('kind', '') in ('', '?'):
+                        data['is_interface_signal'] = True
+                        for modports in modport_defs.values():
+                            if modports:
+                                data.setdefault('modports', modports)
+                                break
 
     def _collect_modport_defs(self, ast_data: dict) -> dict:
         """从 AST 收集所有 modport 定义"""

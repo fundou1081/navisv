@@ -4,7 +4,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/downloads/)
-[![Tests](https://img.shields.io/badge/tests-497%20passed-brightgreen.svg)](#测试状态)
+[![Tests](https://img.shields.io/badge/tests-507%20passed-brightgreen.svg)](#测试状态)
 
 navisv 将 RTL 设计转化为结构化查询，让 AI Agent 能够直接回答：
 - 这个信号从哪来？到哪去？
@@ -275,6 +275,7 @@ navisv 覆盖 RTL 设计分析中的信号路径、约束、覆盖、时序、�
 | **SVA 生成** | (Python API) | 从信号关系生成 assert property |
 | **编译检查** | `check` | 快速语法检查 |
 | **时序分析** | `timing` / `fanout` / `clock-stats` | 时钟域/跨时钟域路径汇总、长组合链、时钟/复位扇出 |
+| **Interface / modport 建模** | (Python API) | interface 实例与 modport 绑定、跨模块视图标记、`info`/`trace` 元数据 |
 | **验证覆盖工作流** | `examples/verify_coverage_workflow.py` | **🔥 杀手级: risk + verify-map 缺口检测** |
 | **时序关系分析** | `temporal` | 自动发现信号间时序约束 |
 | **SVA 时序对齐** | `sva-align` | 检查 SVA 与 RTL 时序一致性 |
@@ -978,7 +979,7 @@ slang / slang-netlist
 
 ## 测试状态
 
-全量：**497 passed**（`python3 -m pytest -q`，2026-12；V/C 裁剪后 468 + P2-2 9 + T1 9 + C1 11）。
+全量：**507 passed**（`python3 -m pytest -q`，2026-12；V/C 裁剪后 468 + P2-2 9 + T1 9 + C1 11 + M1 10）。
 
 | 模块 | 测试文件 | 数量 |
 |------|---------|------|
@@ -1009,6 +1010,7 @@ slang / slang-netlist
 | P2-4 路径层级/跳数 | `test_p24_path_hops` | 10 |
 | T1 最长组合链量化 | `test_t1_timing_metrics` | 9 |
 | C1 大小写不敏感信号匹配 | `test_c1_case_insensitive` | 11 |
+| M1 interface/modport 跨模块建模 | `test_m1_modport_model` | 10 |
 
 > 修复历史见 [docs/FIX_PLAN_2026-12-04.md](docs/FIX_PLAN_2026-12-04.md)（F0–F4 执行记录）。
 
@@ -1051,6 +1053,7 @@ navisv/
 │       ├── signal_errors.py        # SignalNotFoundError / AmbiguousSignalError
 │       ├── graph_builder.py        # 图构建 + true_condition + 规范 id
 │       ├── path_tracer.py          # {result, status, error} 路径契约 + 时序报告
+│       ├── interface_model.py      # interface/modport 提取与查询（M1）
 │       ├── timing_metrics.py       # 最长组合链量化（T1）
 │       ├── report_formatters.py    # Markdown 报告纯函数
 │       ├── risk_analyzer.py        # 风险分析（全图/范围双口径）
@@ -1067,7 +1070,7 @@ navisv/
 └── tests/
     ├── sv/                         # 测试用 SV 文件
     ├── fixtures/                   # 合成 RTL fixture（counter / test_sva 等）
-    └── test_*.py                   # 497 个测试（见「测试状态」）
+    └── test_*.py                   # 507 个测试（见「测试状态」）
 ```
 
 ## 环境要求

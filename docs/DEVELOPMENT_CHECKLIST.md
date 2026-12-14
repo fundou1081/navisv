@@ -50,7 +50,7 @@
 - ⛔ 用户 2026-12-11 决策不做；代码/网表 diff 的输入格式讨论作废。
 
 ### 其他候选（来自 `ISSUES.md` / `FEATURE_PLAN.md`，仅记录，不构成承诺）
-- 🟡 Interface 内部信号与跨模块 interface 连接建模。
+- ✅ Interface 内部信号与跨模块 interface 连接建模（M1 已完成；边界：数组/嵌套 interface 端口仍未建模）。
 - 🟡 多文件自动发现重新引入（当前显式 `--filelist`，`auto-discover` 为不支持项）。
 - 🟡 细粒度增量构建（当前仅整图级 hash 缓存）。
 - ✅ 信号名大小写不敏感匹配（C1 已完成：敏感优先、唯一回退、多候选 ambiguous）。

@@ -282,7 +282,9 @@ class PathTracer:
             # 获取边的信息 (从上一个节点到这个节点)
             # P2-4: hop_index = 进入该节点的第几条边（1-based）；起点节点无入边，为 None。
             edge_info = {'from': None, 'relation': None, 'timing': None,
-                         'edge_kind': None, 'hop_index': None}
+                         'edge_kind': None, 'hop_index': None,
+                         'via': None, 'interface': None, 'modport': None,
+                         'cross_module': False}
             driving_condition = None
             driving_kind = None
 
@@ -301,7 +303,12 @@ class PathTracer:
                             'relation': edge_attrs.get('relation'),
                             'timing': edge_attrs.get('timing'),
                             'edge_kind': edge_attrs.get('edge_kind'),
-                            'hop_index': i
+                            'hop_index': i,
+                            # M1: interface/modport 绑定口径，随边属性透出。
+                            'via': edge_attrs.get('via'),
+                            'interface': edge_attrs.get('interface'),
+                            'modport': edge_attrs.get('modport'),
+                            'cross_module': bool(edge_attrs.get('cross_module', False)),
                         }
                         driving_condition = edge_attrs.get('condition')
                         driving_kind = edge_attrs.get('condition_kind')
@@ -548,7 +555,9 @@ class PathTracer:
                         location = f"{file_name}:{line_num}:{col}"
 
             edge_info = {'from': None, 'relation': 'drives', 'timing': None,
-                         'edge_kind': None, 'hop_index': None}
+                         'edge_kind': None, 'hop_index': None,
+                         'via': None, 'interface': None, 'modport': None,
+                         'cross_module': False}
             driving_condition = None
             driving_kind = None
 

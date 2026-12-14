@@ -37,8 +37,11 @@
 ### 5. 接口跨模块连接未建模
 - **现象**: `modport` 信息提取了，但接口信号的跨模块连接未建立
 - **影响**: 通过接口连接的模块间路径追踪失败
-- **方案**: 解析接口实例化 + modport 绑定，自动补建跨模块边
-- **状态**: 🟡 候选，未排期
+- **M1 解决**: 从 AST 提取 interface 实例 / modport 方向 / 实例绑定
+  （`navisv/graph/interface_model.py`），落到节点与既有边属性；
+  `via='interface'`、`cross_module=True` 在 `trace` 的 JSON/文本中可见。
+  不新增图节点或图边，拓扑不变。
+- **状态**: ✅ 已解决（边界见 `KNOWN_LIMITATIONS.md` 的 M1 条）
 
 ### 6. 多文件自动发现增强
 - **现状**: 自动扫描 + 递归发现已在 `6f56dd7` 主动删除；当前显式 `--filelist`，跨文件宏用 `--single-unit`。
@@ -64,7 +67,10 @@
 ### 10. 接口支持增强
 - Interface 内部信号不参与路径追踪。
 - 跨模块 interface 连接未建模。
-- **状态**: 🟡 候选，未排期（与第 5 项重叠）。
+- **M1 解决**: 基信号节点升级为 `kind='Interface'`，modport 视图节点带
+  `modport` / `modport_direction` / `bound_instance`；`info --json` 输出
+  `result.interface` 元数据。剩余候选：interface 数组 / 嵌套 interface 端口。
+- **状态**: ✅ 主体已解决（与第 5 项同批）。
 
 ## P3 - 远期
 

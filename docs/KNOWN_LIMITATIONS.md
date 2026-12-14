@@ -139,6 +139,16 @@
     只穿过非时序节点并排除 clock/reset 边；为避免真实设计中的组合环导致枚举爆炸，
     单链默认最多展开 16 跳（`summary.comb_chain_max_hops`）。因此该指标是**有上限的最长链**，
     不是无条件全局最长；更深链需要显式放宽上限并重新评估耗时。
+32. **大小写不敏感回退的歧义口径（C1）**：精确大小写命中永远优先；大小写不敏感只在
+    敏感匹配全部失败后按 精确 → 通配 → 前缀 → 叶子名 顺序回退。若回退命中多个候选，
+    `canonicalize_signal` 仍报 `ambiguous`，`resolve_path_alias` 保持原输入不静默选边。
+    SystemVerilog 本身大小写敏感，`top.Data` 与 `top.data` 是两个真实信号，不会被合并。
+33. **interface/modport 建模边界（M1）**：`extract_interface_model` 只识别 slang AST 中
+    `ifaceInstance` 可解析到实例路径的 `InterfacePort`；未解析的绑定记入
+    `unresolved_bindings`，不猜测连接。建模只给 netlist 已产生的节点/边加标记
+    （`via='interface'` / `cross_module=True`），**不新增图节点或图边**；因此接口数组、
+    嵌套 interface 端口、跨编译单元的隐式连接仍不参与建模。`is_cross_module()` 的
+    历史口径（路径首段不同）未变，接口视图的跨模块判定走 `DesignGraph.is_interface_cross_module()`。
 
 ## 4. 变更规则
 
