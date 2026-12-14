@@ -1,5 +1,8 @@
 # navisv × elkjs 实施 PLAN
 
+> ⚠️ **历史归档**：ELK 可视化层已于 2026-12-13 整体移除，本文所有阶段/待办不再排期。
+> 当前计划见 `plantree.md` 与 `docs/NEXT_PLAN.md`。
+>
 > 配套文档: [ELKJS_SPEC.md](./ELKJS_SPEC.md)
 > 创建: 2026-08-05
 > 预计总工时: ~9 小时，分 6 阶段

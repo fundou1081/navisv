@@ -21,9 +21,9 @@
 | ID | 宣称（出处） | 证据等级 | 复现命令 | 状态 |
 |----|--------------|----------|----------|------|
 | C-01 | 全量测试 **486 passed**（README:7 badge、README 测试状态章节） | `fixture` | `python3 -m pytest -q` | ✅ verified 2026-12-14（V/C 裁剪 468 + P2-2 9 + T1 9，miniconda Python 3.11） |
-| C-02 | 测试状态表分模块数量合计 486（README 测试状态章节） | `fixture` | `python3 -m pytest -q --collect-only`（末行汇总） | ✅ verified 2026-12-14（P2-2/T1 各 9 项已计入） |
+| C-02 | 测试状态表分模块数量合计 486（README 测试状态章节） | `fixture` | `python3 -m pytest -q --collect-only`（末行汇总）；按表逐行核对 | ✅ verified 2026-12-14（文档梳理修正了 V/C 裁剪后遗留的逐行数量，26 行合计 486） |
 | C-03 | 项目结构注释「486 个测试」（README 项目结构章节） | `fixture` | 同 C-01 | ✅ verified 2026-12-14 |
-| C-04 | 「9 大能力模块，覆盖 RTL 设计分析完整链路」（README:376） | `unverified` | 无：「能力模块」无机器可读定义，也无计数器 | ⚠️ 散文式宣称，不参与契约；如需保留请给出可枚举清单 |
+| C-04 | ~~「9 大能力模块，覆盖 RTL 设计分析完整链路」~~ | `unverified` | 无：「能力模块」无机器可读定义，也无计数器 | ⚠️ 已作废：README 改为能力域描述 + 功能表；机器可读边界以 `navisv capabilities` 为准 |
 | C-05 | 命令面共 **26** 条命令（`capabilities --json`，基线文件；V/C 裁剪后从 30 下调） | `snapshot` | `python cli.py --json capabilities`（读 `result.commands` 长度）；`python scripts/check_command_surface.py` | ✅ verified 2026-12-13 |
 | C-06 | 「27 个含 `--filelist` 的子命令」（FIX_PLAN:240） | `unverified` | `python - <<'PY' ... PY`（需先定义统计口径） | ⚠️ 历史快照，未与 C5 后的命令面重新核对 |
 | C-07 | OpenTitan UART：40 个依赖文件 / 2290 节点 / 112 寄存器 / 15 跳 / 6 个负载 / 5 跳（README:619,675–680,701–703） | `runtime` | `python examples/opentitan_example.md` 中示例（需本机 `~/my_dv_proj/opentitan/hw/`） | ⚠️ unverified as real-corpus：语料不在发布物中，`capabilities real-corpus-ibex` 显式返回 `E_UNSUPPORTED_OP`；README 已改为「示例历史数据」 |
@@ -33,11 +33,11 @@
 | C-11 | 歧义信号 stderr 最多 10 个候选（README:1123） | `fixture` | `python -m pytest tests/test_signal_resolution.py -q` | ✅ verified |
 | C-12 | `sva-align` 抽样：前 10 输入端口 / 前 10 寄存器（KNOWN_LIMITATIONS:46） | `fixture` | `python -m pytest tests/test_contract_c2.py -q` | ✅ verified |
 | C-13 | `fanin-cone` work budget 10000（KNOWN_LIMITATIONS:41） | `fixture` | `python -m pytest tests/test_contract_c2.py -q` | ✅ verified |
-| C-14 | 规范化图指纹基线 `sha256=c919867…`（`docs/graph_fingerprint_baseline.json`） | `snapshot` | `python scripts/check_graph_fingerprint.py` | ✅ verified 2026-12-07（合成参考图，非真实语料） |
+| C-14 | 规范化图指纹基线 `sha256=c919867…`（`docs/graph_fingerprint_baseline.json`） | `snapshot` | `python scripts/check_graph_fingerprint.py` | ✅ verified 2026-12-07（合成参考图，非真实语料；V/C 裁剪后仍 rc=0） |
 | C-15 | 缓存 key 基于**文件内容**（README 项目结构「编译输入 hash 缓存」、KNOWN_LIMITATIONS:15） | `snapshot` | `python -m pytest tests/test_contract_c6.py -q`（C6 内容 hash 测试） | ✅ verified 2026-12-07：C6 起不再使用 mtime/size |
 | C-16 | 「24 个高风险信号」「5 个高风险信号完全没有覆盖」（README:58,64） | `unverified` | 无；属于示例会话输出 | ⚠️ 示意输出，不作为规模宣称 |
 | C-17 | 7 条 GitHub issue 草稿（README:1234） | `snapshot` | `ls docs/GITHUB_ISSUE_DRAFTS_2026-12-06.md` 并数条目 | ✅ verified（仅为本地草稿，**未创建真实 GitHub issue**） |
-| C-18 | 26 条命令全部登记层级（C8，README / command_tiers.json） | `snapshot` | `python scripts/check_command_surface.py`；`python cli.py --json capabilities` | ✅ verified 2026-12-13 |
+| C-18 | 26 条命令全部登记层级：`core` 22 / `view` 1 / `dev` 3（C8，README / command_tiers.json） | `snapshot` | `python scripts/check_command_surface.py`；`python cli.py --json capabilities` | ✅ verified 2026-12-14（D1 按命令面基线复核） |
 | C-19 | 4 道机械门禁全绿（C7） | `snapshot` | `python scripts/check_all.py` | ✅ verified 2026-12-07（rc=0） |
 | C-20 | 关闭任一检查逻辑后自检必须变红（C7 mutation） | `snapshot` | `NAVISV_DISABLE_VALIDATORS=graph-health python scripts/check_contract_invariants.py --mode self-test` | ✅ verified 2026-12-07（三个检查器逐一验证，rc=1） |
 | C-21 | 存在独立只读审查原文存档与完成记录（C8） | `snapshot` | `python scripts/check_completion.py`；`docs/INDEPENDENT_REVIEW_2026-12-07.md` | ✅ verified 2026-12-07 |
@@ -50,6 +50,7 @@
 | C-28 | A3 分层：graph 层无 `cli` 反向依赖；21 份建图模板收敛到 `runtime.design_session`；四处时钟推断复用 contracts 边类型常量 | `fixture` | `python -m pytest -q tests/test_a3_runtime.py`；`python scripts/check_command_surface.py`；`python scripts/check_real_corpus.py --repo ../gpgpum --all --expect-fixed` | ✅ verified 2026-12-09：6 项目标测试 + 机械门禁 rc=0；gpgpum 7 条命令 envelope 合法、新增违规 0；A1/A2 的 envelope 与性能契约未回退 |
 | C-29 | A4 安全拆分保持语义等价：路径解析四入口 × healthy/degraded、Markdown 报告两种形态均逐字节不变（DOT 测试随 V 树删除） | `fixture` | `python -m pytest -q tests/test_a4_path_index.py tests/test_a4_report_split.py`；`python scripts/check_all.py`；`python scripts/check_real_corpus.py --repo ../gpgpum --all --expect-fixed` | ✅ verified 2026-12-13：V/C 裁剪后 10 项目标测试全绿；报告标题去 CDC 字样后 sha256 已重锁；gpgpum 已知违规 0 |
 | C-30 | A4 整体大拆分暂缓（设计决策，非缺陷）：mixin 拆分会因 `self.__signal_conditions` 的 name mangling 前缀变化失效，需先改公开访问器并兼容 pickle 缓存 | `snapshot` | `docs/ARCHITECTURE_REVIEW_2026-12-07.md` 阶段 4；`plantree.md` A4.1 | ✅ decided 2026-12-09：只做纯函数最小安全步；无外部需求驱动时不承担全量回归风险 |
+| C-31 | `-o` 真正写文件仅 `ast` / `eco`；其他命令传 `-o` 只做前置路径校验，不落盘 | `fixture` | `python -m pytest -q tests/test_ast_cache.py tests/test_eco_contract.py`；`navisv timing design.sv -o /tmp/timing.json` 观察不落盘 | ✅ verified 2026-12-14（D1 与代码复核；文档原「所有命令可导出」为过时宣称） |
 
 ## 未覆盖的外部证据
 

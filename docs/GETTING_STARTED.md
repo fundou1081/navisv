@@ -68,7 +68,7 @@ export NAVISV_NETLIST_BIN=/path/to/slang-netlist
 `~/my_dv_proj/slang-netlist/build/tools/driver/slang-netlist`；路径不对时
 `--json tools` 会给出 `slang not found: <实际路径>`。
 
-> 只有「建图」类命令（`registers` / `trace` / `risk` / `dot` / `elk` …）需要这两个二进制；
+> 只有「建图」类命令（`registers` / `trace` / `risk` / `timing` / `coverage` …）需要这两个二进制；
 > `capabilities`、`check`（只需 slang）、`cache` 不需要完整工具链。
 
 ## 3. 让 `navisv` 命令可用
@@ -91,7 +91,7 @@ export PATH="<仓库绝对路径>/bin:$PATH"
 因此之后执行 `--clean` 或删掉源码目录也不会失效。
 
 > 不 `source` 也能用：`./bin/navisv ...` 或 `python3 cli.py ...`。
-> README 里 81 处 `navisv <命令>` 示例都需要 PATH 里有这个入口。
+> README 中的 `navisv <命令>` 示例都需要 PATH 里有这个入口。
 
 ## 4. 安装后的第一个检查
 
@@ -138,15 +138,16 @@ python3 examples/e2e_rtl_to_coverage.py
 
 ## 6. 导出文件与只读安全
 
+可视化命令已移除；当前 `-o` 真正写文件的能力仅 `ast` / `eco` 两个命令具备，
+扩展名白名单为 `.json` / `.txt`。其他命令即使接受 `-o`，也只做前置路径校验、不落盘。
+
 ```bash
-navisv --json dot "$SV" -o /tmp/risk.dot --dry-run   # 预览，不写文件
-navisv --json dot "$SV" -o /tmp/risk.dot             # 真正写
-navisv --json mermaid "$SV" -o /tmp/design.mmd
+navisv ast "$SV" -o /tmp/ast.json --dry-run          # 预览，不写文件
+navisv --json ast "$SV" -o /tmp/ast.json             # 真正写 AST JSON
 ```
 
-`-o` 与 `--dry-run` 放在子命令前或后都支持。以下会被前置拒绝（`rc=1`、
-`E_INVALID_REQUEST`），且发生在任何编译/建图之前：覆盖输入源文件、白名单外扩展名
-（允许 `.dot/.mmd/.json/.html/.svg/.png`）、输出路径是目录。
+`-o` 与 `--dry-run` 放在子命令前或后都支持。覆盖输入源文件、白名单外扩展名会在任何
+编译/建图之前被拒绝（`rc=1`、`E_INVALID_REQUEST`）；目录路径在真正写入时才失败。
 
 ## 7. 换成自己的设计
 
@@ -181,11 +182,13 @@ navisv --json capabilities trace                    # 查询某能力是否支�
   `.navisv_env` 中 `NAVISV_SLANG_BIN` / `NAVISV_NETLIST_BIN` 实测指向 `--prefix` 目录，
   `PATH` 指向仓库 `bin/`；`source` 后 `navisv --json tools` 返回 `available=true`、stderr 为空。
 - 命令覆盖：`capabilities` / `tools` / `check` / `registers` / `info` / `trace` /
-  `fanout` / `fanin-cone` / `risk` / `dot` / `mermaid` / `cg-list` / `constraints` /
-  `coverage` 共 14 类全部 `rc=0` 且输出合法 envelope；第 15 条
+  `fanout` / `fanin-cone` / `risk` / `timing` / `cg-list` / `constraints` /
+  `coverage` 共 13 类全部 `rc=0` 且输出合法 envelope；另
   `capabilities real-corpus-ibex` 按契约 `rc=1 / E_UNSUPPORTED_OP`。
+  该记录是当时的实跑快照；当前命令面以 `navisv capabilities` 与 README 为准
+  （V/C 裁剪后 `dot` / `mermaid` / `elk` / `cdc` 已移除）。
 - 写操作：`-o ... --dry-run` `rc=0` 且 `[dry-run]` 在 stderr；
-  `.exe` 扩展名与覆盖输入源文件均 `rc=1 / E_INVALID_REQUEST`。
+  `.exe` 扩展名与覆盖输入源文件均 `rc=1 / E_INVALID_REQUEST`（当前白名单 `.json/.txt`）。
 - 失败语义：把 `NAVISV_SLANG_BIN` / `NAVISV_NETLIST_BIN` 指向不存在路径时，
   `--json check` 返回 `E_HANDLER_FAILED` envelope（非 traceback），`--json tools` 返回
   `ok=false / rc=1`。

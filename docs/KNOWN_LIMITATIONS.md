@@ -19,6 +19,7 @@
 
 | 输入 | 结果 | 错误码 / 状态 |
 |------|------|---------------|
+| `-o` 被传给不写文件的命令（如 `timing`） | 路径仍做前置校验，但命令不落盘；不要依赖 `-o` 保存报告 | 无错误（行为限制） |
 | `file` 与 `--filelist` 同时提供 | rc=1，`ok=false` | `E_HANDLER_FAILED` |
 | 两者都不提供 | rc=1，`ok=false` | `E_HANDLER_FAILED` |
 | slang / slang-netlist 二进制缺失或不可执行 | rc=1，`ok=false`，stderr + JSON 双通道 | `E_TOOL_UNAVAILABLE` |
@@ -33,8 +34,8 @@
 | 调用未在 `docs/command_tiers.json` 登记的 exp 层命令 | rc=1，`ok=false`；需显式 `--allow-experimental` | `E_UNSUPPORTED_OP` |
 | 命令已注册但未登记层级（注册表漂移） | rc=1，`ok=false`（防御性兜底） | `E_INVALID_REQUEST` |
 | 未登记子命令 | argparse 解析阶段先拒绝，rc=2，无 envelope | 无错误码 |
-| `elk -o <已存在目录>` | rc=1，`ok=false`，不写入 | `E_INVALID_REQUEST` |
-| `--format all` 且无 `-o` | stdout 只有 envelope；Mermaid/DOT 文本走 stderr | 无错误 |
+| `--format` 传 `dot` / `mermaid` / `all` | argparse 解析阶段拒绝（rc=2）；当前仅 `text` / `json` | 无 envelope |
+| `-o` 指向已存在目录（对实际写文件的 `ast` / `eco`） | rc=1，`ok=false`，不写入 | `E_HANDLER_FAILED`（运行时 IO 错误；非前置校验） |
 
 ## 3. 语义边界
 
@@ -50,14 +51,13 @@
    `degraded/degradation_reasons`；`--module` 省略时统计全图。
 5. **SVA 对齐**：`sva-align` 只对前 10 个输入端口与前 10 个寄存器抽样，
    `coverage.mode=sampled`；SVA 解析器缺失时 `status=unknown`，不写「未覆盖」。
-6. **输出路径**：`-o` 在解析参数后、任何编译/建图之前校验；不得指向输入源文件
-   或 filelist，扩展名白名单为 `.json/.dot/.mmd/.html/.svg/.png`（目录除外），
-   否则 `E_INVALID_REQUEST` + rc=1。`--dry-run` 只预览不写。该校验只覆盖 CLI 的
-   统一写入口，第三方 Python API 直接调用导出函数不受约束。
-7. **视图口径**：`dot` / `mermaid --json` 的 `envelope.scope` 声明
-   `mode=bounded-view`、`truncated`、`truncation_reason` 与
-   `coverage{checked_nodes,total_nodes,checked_edges,total_edges}`；
-   `dot` 默认上限 200 节点 / 500 边。JSON 结论只在覆盖范围内有效。
+6. **输出路径**：`-o` 在解析参数后、任何编译/建图之前做危险路径校验（不得指向输入源
+   文件或 filelist；白名单外扩展名拒绝），违例 `E_INVALID_REQUEST` + rc=1；
+   当前白名单为 `.json/.txt`。实际写文件的命令目前只有 `ast` / `eco`；其他命令即使传
+   `-o` 也只做前置校验，不生成文件。`--dry-run` 对写入命令只预览不写。Python API 不
+   受 CLI 写入口约束。
+7. **输出格式（V/C 裁剪后）**：`--format` 只接受 `text` / `json`；`dot` / `mermaid` /
+   `all` 由 argparse 在解析阶段拒绝（rc=2），不再有 bounded-view 图输出口径。
 8. **path 口径**：路径结果的 `mode` 取封闭集合 `structural`（图拓扑推导）/
    `data`（netlist 数据流推导）/ `none`（判定无路径）/ `unknown`（依赖缺失），
    `source` 标明 `graph` / `netlist` / `netlist-fallback` / `none` / `unavailable`。
@@ -80,7 +80,7 @@
 
 14. **缓存 mtime 字段**：`CacheEntry.mtime` 与 DB `mtime` 列只是写入时记录的人工排查元数据，
     命中判定只看内容 hash（`source_key`）；改回 mtime 判定会破坏 C6 确定性。
-15. **`--json` 覆盖**：`ast` / `tools` / `cache` / `elk` 在 C8 后也输出 envelope；
+15. **`--json` 覆盖**：`ast` / `tools` / `cache` 在 C8 后也输出 envelope（`elk` 已移除）；
     命令面门禁会阻止 `print(f.read())` 一类的裸 stdout JSON 旁路重新出现。
 16. **命令入口**：项目没有 pip 安装入口，`navisv` 命令由仓库自带 `bin/navisv` 提供；
     需 `source .navisv_env`（或手动把 `bin/` 加入 PATH），否则请用 `./bin/navisv`
@@ -91,8 +91,9 @@
     后缀取第一个同名节点，导致 `top.u_b.q` 的时钟串成 `top.u_a.clk` 且漏报 `top.u_a.q`。
     现按实例作用域优先，并对 generate 下标（`g_core` vs `g_core[0]`）做归一化消歧；
     仍无法唯一确定时返回 unknown，不再静默猜一个。回归见 `tests/test_real_corpus_regression.py`。
-19. **`cdc` / `clock-stats` + `--filelist`（已修复）**：两个入口改为统一 driver 构造，
+19. **`clock-stats` + `--filelist`（已修复）**：入口改为统一 driver 构造，
     JSON 走 envelope、异常走失败报告；不再裸 traceback / 空 stdout（P1-1）。
+    原 `cdc` 入口已随 C 树移除。
 20. **缓存命中口径（已修复）**：命中时恢复 `design_graph.pkl` 并跳过 `_add_edges`，日志如实声明；
     缓存 key 升 `navisv-cache-v3:` 并纳入 filelist 文本及其源文件字节，不同设计不再串缓存
     （P2-1 与 R4.4 新发现）。代码语义变更后仍需人工 bump 版本前缀，否则可能复用旧图。
@@ -118,13 +119,13 @@
 27. **A3 运行时分层（已修复）**：`format_cli_json` / `report_failure` / `build_design_driver` /
     `_resolve_design_input` 等公共服务下沉到 `navisv/runtime.py`，`cli.py` 只再导出；
     `graph` 层不得再 `from cli import` 或从包门面取 `DesignDriver`，由机械门禁拦截。
-28. **A3 建图模板与边类型口径（已修复）**：21 份 CLI 建图模板和 cdc/clock-stats/eco 的
-    3 个 graph handler 统一走 `runtime.design_session()`（临时目录生命周期集中管理）；
+28. **A3 建图模板与边类型口径（已修复）**：21 份 CLI 建图模板和 clock-stats/eco 的
+    graph handler 统一走 `runtime.design_session()`（临时目录生命周期集中管理）；
     已注册但无 handler 的命令显式 rc=1。`ast_analyzer` / `temporal_analyzer` /
-    `cdc_analyzer` / `clock_stats` 的时钟/复位边类型改用 contracts 常量，静态探针防回退。
+    `clock_stats` 的时钟/复位边类型改用 contracts 常量，静态探针防回退。
 29. **A4 安全拆分与未做的大拆分（设计决策）**：A4 只做了三处可逐字节验证的归属调整——
-    Markdown 报告纯函数化、后缀索引与 scope 打分共享、基础 DOT 渲染迁入 `graphviz_exporter`；
-    四入口的排序/歧义/四态契约与两份 DOT 的不同输出契约均原样保留。
+    Markdown 报告纯函数化、后缀索引与 scope 打分共享、基础 DOT 渲染迁入 `graphviz_exporter`
+    （该 exporter 已随 V 树移除，历史拆分记录保留）；四入口的排序/歧义/四态契约均原样保留。
     `DesignGraph` / `ASTAnalyzer` / `cli.main()` 的整体 mixin 拆分暂缓：
     `self.__signal_conditions` 的 name mangling 依赖所属类名，移入 mixin 会失效；
     要拆必须先改公开访问器并兼容 pickle 缓存对象。`DesignGraph` 还被 pickle 缓存，

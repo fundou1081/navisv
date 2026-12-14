@@ -1,6 +1,8 @@
 # slang-netlist 工具能力参考文档
 
-> 本文档记录 slang 和 slang-netlist 的所有可用功能，供 navisv 实现时参考。
+> 本文档记录 slang 和 slang-netlist 的可用功能，供 navisv 实现时参考；它不是 navisv CLI 的当前能力清单。
+> 文中 DOT / SVG / `driver.run_dot()` 属外部工具能力记录；navisv 可视化层已于 2026-12-13 移除，
+> 当前 CLI 能力以 `navisv capabilities` 与 README 为准。
 
 ## 目录
 

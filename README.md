@@ -17,7 +17,7 @@ navisv 将 RTL 设计转化为结构化查询，让 AI Agent 能够直接回答�
 - **路径追踪** - 两点间完整路径，自动识别时序/组合/条件关系
 - **验证覆盖缺口检测** - 自动发现未覆盖的高风险信号
 - **约束 / CoverGroup / SVA 查询** - 三者交叉验证
-- **跨时钟域路径识别** - 时序报告中的跨时钟域路径分析
+- **跨时钟域路径统计** - 时序报告中的跨时钟域路径汇总（CDC 安全分析已移除）
 - **Python API + CLI 双接口** - Agent 可编程、设计师可直接调用
 
 ## 📑 目录
@@ -77,12 +77,12 @@ Step 3: 输出待验证清单   →  "这 5 个高风险信号完全没有覆盖
 ✅ 工作流完成
 ```
 
-**覆盖状态图 (verify-map 输出):**
+**覆盖状态标记（verify-map 文本输出）：**
 ```
-🔴 红色节点 = 没有 SVA 也没有 CoverGroup
-🟡 黄色节点 = 只有 SVA assertion
-🔵 蓝色节点 = 只有 CoverGroup
-🟢 绿色节点 = SVA + CoverGroup 双覆盖
+🔴 未覆盖 = 没有 SVA 也没有 CoverGroup
+🟡 仅 SVA = 只有 SVA assertion
+🔵 仅 CG = 只有 CoverGroup
+🟢 双覆盖 = SVA + CoverGroup
 ```
 
 查看具体用例: `examples/verify_coverage_workflow.py`
@@ -257,7 +257,9 @@ call.get_calls_from('pkg.my_class.body')
 
 ## 能力总览
 
-navisv 提供 9 大能力模块，覆盖 RTL 设计分析的完整链路：
+navisv 覆盖 RTL 设计分析中的信号路径、约束、覆盖、时序、验证映射与风险/ECO 查询。
+历史文档中的「9 大能力模块」是散文式表述，没有机器可读定义；能力边界以
+`navisv capabilities` 与下方功能表为准。
 
 ## 功能一览
 
@@ -272,11 +274,11 @@ navisv 提供 9 大能力模块，覆盖 RTL 设计分析的完整链路：
 | **调用图** | (Python API) | 函数调用图、fork、randomize 标记 |
 | **SVA 生成** | (Python API) | 从信号关系生成 assert property |
 | **编译检查** | `check` | 快速语法检查 |
-| **时序分析** | `timing` / `fanout` | 时钟域/跨时钟域路径分析 |
+| **时序分析** | `timing` / `fanout` / `clock-stats` | 时钟域/跨时钟域路径汇总、长组合链、时钟/复位扇出 |
 | **验证覆盖工作流** | `examples/verify_coverage_workflow.py` | **🔥 杀手级: risk + verify-map 缺口检测** |
 | **时序关系分析** | `temporal` | 自动发现信号间时序约束 |
 | **SVA 时序对齐** | `sva-align` | 检查 SVA 与 RTL 时序一致性 |
-| **验证覆盖率地图** | `verify-map` | SVA + Coverage 叠加在信号图上 |
+| **验证覆盖率地图** | `verify-map` | SVA + Coverage 覆盖状态汇总（文本/JSON） |
 | **信号风险分析** | `risk` | 功能+时序复杂度，风险等级评估 |
 
 ---
@@ -776,6 +778,7 @@ navisv trace design.sv src dst                   # 路径追踪（输出逐跳 h
 navisv fanout design.sv top.clk                  # fan-out 分析
 navisv fanin-cone design.sv top.reg              # fan-in 锥
 navisv timing design.sv                          # 时序报告（含最长组合链 top 5）
+navisv clock-stats design.sv                     # 时钟/复位 fan-out 统计
 
 # 约束分析
 navisv constraints design.sv                     # 列出所有 class/constraint
@@ -803,6 +806,9 @@ navisv fanin-cone design.sv top.reg              # fan-in 锥
 navisv batch-trace design.sv pairs.txt           # 批量路径追踪
 navisv coverage design.sv top.reg                # 条件覆盖分析
 navisv coverage design.sv top.reg --emit-covergroup  # 附带可粘贴 covergroup 建议
+navisv verify-map design.sv                      # SVA / CoverGroup 覆盖地图
+navisv sva-align design.sv                       # SVA 与 RTL 时序对齐检查
+navisv temporal design.sv src dst                # 信号间时序关系分析
 
 # 通用
 navisv capabilities --json                       # 机器可读能力清单 + 显式不支持项
@@ -856,9 +862,11 @@ rc=1（此前为 0）。
 
 **口径与只读安全（C5）**：
 
-- `-o` / `--dry-run` 可写在子命令前或后；输出路径在参数解析后立即校验，
+- `-o` / `--dry-run` 可写在子命令前或后；输出路径在参数解析后立即做危险路径校验，
   不能覆盖任一输入源文件/filelist，扩展名白名单 `.json/.txt`，
-  违例返回 `E_INVALID_REQUEST` + rc=1；`--dry-run` 只打印预览不写盘。
+  违例返回 `E_INVALID_REQUEST` + rc=1。**当前只有 `ast` / `eco` 真正写文件**；
+  其他命令传 `-o` 时只做前置校验、不落盘，不要用 `-o` 保存它们的报告。
+  `--dry-run` 对写入命令只打印预览不写盘。
 - 路径结果的 `mode` 为封闭集合 `structural` / `data` / `none` / `unknown`，
   `source` 标明证据来源；`verify-map` 的名称猜测改由
   `coverage_mode=name-heuristic` + `coverage_hint` 表达，`eco` 的模块名猜测标
@@ -875,9 +883,9 @@ stdout 是纯 envelope。不同 `PYTHONHASHSEED` 下 `registers` 逐字节一致
 规范化图指纹基线、契约不变量 repo/self-test 四道门禁；`scripts/check_contract_invariants.py`
 对每个检查器验证 true-positive / true-negative / mutation / independent-oracle，
 关掉检查逻辑后自检必须变红。CI 见 `.github/workflows/contract-gate.yml`。
-命令分层注册表 `docs/command_tiers.json` 把 30 条命令登记到五个封闭层级
-`core` / `view` / `exp` / `dev` / `out`（当前 `core` 23 / `view` 4 / `dev` 3，
-`exp` 与 `out` 为空）；未登记子命令由 argparse 先拒绝，注册表漂移由运行时
+命令分层注册表 `docs/command_tiers.json` 把 26 条命令登记到五个封闭层级
+`core` / `view` / `exp` / `dev` / `out`（当前 `core` 22 / `view` 1 / `dev` 3，
+`exp` 与 `out` 为空；可视化命令移除后 `view` 仅保留 `risk`）；未登记子命令由 argparse 先拒绝，注册表漂移由运行时
 `E_INVALID_REQUEST` 兜底；`exp` 命令默认拒绝、需 `--allow-experimental`
 （当前无 exp 命令）。独立审查存档与完成判定清单见
 [docs/INDEPENDENT_REVIEW_2026-12-07.md](docs/INDEPENDENT_REVIEW_2026-12-07.md)、
@@ -972,30 +980,31 @@ slang / slang-netlist
 
 | 模块 | 测试文件 | 数量 |
 |------|---------|------|
-| 设计/驱动集成（UART fixture、错误处理） | `test_navisv` / `test_netlist_driver_error` | 57 |
+| 设计/驱动集成（UART fixture、错误处理） | `test_navisv` / `test_netlist_driver_error` | 54 |
 | 约束 + CoverGroup（解析/一致性/质量/条件） | `test_constraint_graph` / `test_covergroup` / `test_cg_constraint_check` / `test_cg_quality` / `test_true_condition` | 106 |
 | 信号解析与错误契约 | `test_signal_resolution` | 32 |
 | `--single-unit` 编译单元 | `test_single_unit` | 15 |
 | 图健康（假 id/孤儿/risk 口径） | `test_graph_health` | 13 |
 | SVA（提取 + 生成） | `test_sva_parser` / `test_sva_generator` | 23 |
-| UVM（TB 结构 + config_db） | `test_uvm_tb` / `test_uvm_config` | 43 |
+| UVM（TB 结构 + config_db） | `test_uvm_tb` / `test_uvm_config` | 41 |
 | 调用图 | `test_call_graph` | 17 |
 | 清理与文档一致性 | `test_f4_cleanup` | 17 |
 | 输出契约 / 失败语义 / 命令面棘轮 | `test_contract_envelope` | 20 |
 | 四态结果与降级可观测 | `test_contract_c2` | 11 |
 | 能力边界与已知限制（可视化/CDC 已移除） | `test_capabilities` | 7 |
-| canonical ID 与单一概念权威 | `test_contract_c4` | 9 |
-| 口径字段 / 只读安全 / hint≠conclusion | `test_contract_c5` | 12 |
-| 确定性 / 证据台账 / 内容 hash 缓存 | `test_contract_c6` | 14 |
+| canonical ID 与单一概念权威 | `test_contract_c4` | 8 |
+| 口径字段 / 只读安全 / hint≠conclusion | `test_contract_c5` | 6 |
+| 确定性 / 证据台账 / 内容 hash 缓存 | `test_contract_c6` | 13 |
 | 反事实四件套 / 机械门禁 / CI | `test_contract_c7` | 12 |
 | 命令分层 / 独立审查 / 完成契约 | `test_contract_c8` | 14 |
 | 首次安装流程 / 命令入口 / 安装脚本契约 | `test_first_use` | 7 |
-| 真实语料回归 / P1–P2 契约修复 | `test_real_corpus_regression`, `test_contract_cdc_clock`, `test_ast_cache`, `test_cache_filelist_key`, `test_check_mode`, `test_location_stability` | 14 |
-| A1 契约收口 / 输出契约 / 无假成功 | `test_eco_contract`, `test_output_contract`, `test_no_false_success` | 11 |
+| 真实语料回归 / P1–P2 契约修复 | `test_real_corpus_regression`, `test_contract_cdc_clock`, `test_ast_cache`, `test_cache_filelist_key`, `test_check_mode`, `test_location_stability` | 12 |
+| A1 契约收口 / 输出契约 / 无假成功 | `test_eco_contract`, `test_output_contract`, `test_no_false_success` | 9 |
 | A2 热路径索引 / PathTracer 复用 / 缓存快路径 | `test_a2_hotpath` | 6 |
 | A3 运行时分层 / 统一建图 runner / 边类型常量 | `test_a3_runtime` | 6 |
-| A4 安全拆分 / 共享索引 / 报告纯函数 | `test_a4_path_index`, `test_a4_report_split` | 10 |
+| A4 安全拆分 / 共享索引 / 报告纯函数 | `test_a4_path_index`, `test_a4_report_split` | 9 |
 | P2-2 条件 → covergroup 代码生成 | `test_p22_coverage_codegen` | 9 |
+| P2-4 路径层级/跳数 | `test_p24_path_hops` | 10 |
 | T1 最长组合链量化 | `test_t1_timing_metrics` | 9 |
 
 > 修复历史见 [docs/FIX_PLAN_2026-12-04.md](docs/FIX_PLAN_2026-12-04.md)（F0–F4 执行记录）。
@@ -1018,6 +1027,11 @@ navisv/
 │   └── covergroup_design.md        # CoverGroup 设计方案
 ├── navisv/
 │   ├── config.py                   # 配置
+│   ├── contracts.py                # envelope / 错误码 / 状态与边类型常量
+│   ├── runtime.py                  # CLI 公共服务（envelope/输出/建图 runner）
+│   ├── command_tiers.py            # C8 命令分层注册表
+│   ├── graph_fingerprint.py        # 规范化图指纹
+│   ├── validators.py               # 反事实不变量检查器
 │   ├── path_utils.py               # 路径规范化 + alias registry
 │   ├── drivers/
 │   │   ├── design_driver.py        # 统一入口（缓存 + single-unit）
@@ -1033,11 +1047,17 @@ navisv/
 │       ├── design_graph.py         # 信号/路径查询 + 四级信号解析
 │       ├── signal_errors.py        # SignalNotFoundError / AmbiguousSignalError
 │       ├── graph_builder.py        # 图构建 + true_condition + 规范 id
-│       ├── path_tracer.py          # {result, status, error} 路径契约
+│       ├── path_tracer.py          # {result, status, error} 路径契约 + 时序报告
+│       ├── timing_metrics.py       # 最长组合链量化（T1）
+│       ├── report_formatters.py    # Markdown 报告纯函数
 │       ├── risk_analyzer.py        # 风险分析（全图/范围双口径）
-│       ├── coverage_analyzer.py    # 条件覆盖分析
+│       ├── coverage_analyzer.py    # 条件覆盖分析 + covergroup 代码生成
 │       ├── constraint_graph.py     # 约束查询
-│       └── covergroup_analyzer.py  # 覆盖分析
+│       ├── covergroup_analyzer.py  # 覆盖分析
+│       ├── clock_stats.py          # 时钟/复位扇出统计
+│       ├── eco_analyzer.py         # ECO impact 分析
+│       ├── temporal_analyzer.py    # 时序关系分析
+│       └── sva_aligner.py          # SVA 时序对齐
 ├── scripts/
 │   ├── install_dependencies.sh     # slang + slang-netlist 一键编译
 │   └── probe_graph_health.py       # 图健康诊断（孤儿/重复段/alias）

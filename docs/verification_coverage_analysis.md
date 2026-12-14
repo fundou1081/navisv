@@ -1,6 +1,10 @@
 # navisv 验证覆盖率与风险分析
 
-本文档介绍 navisv 新增的四个验证分析功能：**时序关系分析**、**SVA对齐检查**、**验证覆盖率地图**、**信号风险分析**。
+> 本文是分析语义与示例文档。CLI 语法以 `navisv --help` / README 为准：
+> V/C 裁剪后 `--format` 只有 `text|json`，图输出与 `cdc` 命令已移除；
+> 文中的颜色/样式描述仅表示文本状态标记，不代表仍可导出图。
+
+本文档介绍 navisv 的四个验证分析功能：**时序关系分析**、**SVA对齐检查**、**验证覆盖率地图**、**信号风险分析**。
 
 ## 功能总览
 
@@ -122,10 +126,10 @@ navisv sva-align top.sv -l 2 -n 20
 ### CLI
 
 ```bash
-navisv verify-map <file.sv> [-m MODULE] [-n LIMIT] [-f text|json|dot|mermaid|all] [-o OUTPUT]
+navisv verify-map <file.sv> [-m MODULE] [-n LIMIT]
 
-# 示例：输出所有格式
-navisv verify-map uart_controller.sv -f all -o /tmp/verify
+# 示例：文本摘要
+navisv verify-map uart_controller.sv
 
 # 示例：只显示未覆盖信号
 navisv verify-map uart_controller.sv -n 30
@@ -196,13 +200,10 @@ total = max(func, timing) + 0.3 × min(func, timing)
 ### CLI
 
 ```bash
-navisv risk <file.sv> [-m MODULE] [-n LIMIT] [-f text|json|dot|mermaid|all] [-o OUTPUT]
+navisv risk <file.sv> [-m MODULE] [-n LIMIT]
 
 # 示例：文本报告
 navisv risk uart_controller.sv
-
-# 示例：输出所有格式
-navisv risk uart_controller.sv -f all -o /tmp/risk
 
 # 示例：只看高风险信号
 navisv risk uart_controller.sv -n 20
@@ -298,20 +299,15 @@ Top 5 高风险信号:
 所有命令共享以下全局选项：
 
 ```bash
---format {text|json|dot|mermaid|all}, -f {text|json|dot|mermaid|all}
+--format {text|json}, -f {text|json}
     text   - 默认，人类可读文本
     json   - 结构化 JSON（Agent 精确读取）
-    dot    - Graphviz DOT 图
-    mermaid - Mermaid 图（可直接粘贴到 GitHub/Typora）
-    all    - 同时输出所有格式
 
 --output OUTPUT, -o OUTPUT
-    输出文件路径
-    all 模式下：指定目录或文件名前缀
-    示例：-o /tmp/risk  → /tmp/risk.json, /tmp/risk.mmd, /tmp/risk.dot
+    仅 ast / eco 真正写文件；风险/覆盖分析命令传 -o 只做前置路径校验，不落盘
 
 --include INCLUDE, -I INCLUDE
-    include 目录（与 --format 同级选项）
+    include 目录
 ```
 
 ---

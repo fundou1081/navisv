@@ -1,6 +1,10 @@
 # navisv Feature Plan
 
-## P0: 技术债修复 (下一步)
+> **历史规划文档**。当前权威状态见根目录 `plantree.md` 与 `docs/NEXT_PLAN.md`。
+> 本文保留需求背景；涉及 DOT/Mermaid/ELK/CDC 的条目已于 2026-12-13 按用户决策移除，
+> 「待做」仅表示历史候选，不代表当前排期。最近同步：2026-12-14。
+
+## P0: 技术债修复 (历史)
 
 ### DesignGraph 错误模型
 - **问题**: Agent 不能区分“真的没路径”和“工具没追到”
@@ -187,7 +191,7 @@ Benchmark: 94% (75/79, 剩余 4 个是 pipeline 跨域路径)
   - 同 clock domain → 直接标记
   - 跨 clock domain → 标记为 `cross_clock_domain`
   - 异步 path → 标记为 `async_path`
-- **应用场景**: CDC (Clock Domain Crossing) 分析
+- **应用场景**: 跨时钟域路径统计（CDC 安全分析已移除；`timing` 保留跨时钟域汇总）
 
 ### 2. 条件覆盖率
 - **目标**: 分析哪些条件组合从未触发
@@ -211,7 +215,7 @@ Benchmark: 94% (75/79, 剩余 4 个是 pipeline 跨域路径)
 
 ---
 
-## P3: 高级用户接口与可视化
+## P3: 高级用户接口与可视化（历史；图输出已移除）
 
 ### 1. 多信号批量分析 API
 - **目标**: 支持一次分析多个信号，批量获取 fan-in/fan-out/conditions
@@ -265,14 +269,14 @@ Benchmark: 94% (75/79, 剩余 4 个是 pipeline 跨域路径)
 | fan-out 分析增强 | P2-1 | 中 | ✅ 已完成 |
 | 条件覆盖率 | P2-2 | 中 | ✅ 已完成 (get_condition_coverage) |
 | 路径分析增强 | P2-3 | 中 | ✅ 已完成 |
-| 多信号批量分析 API | P3-1 | 小 | 待做 |
-| Timing Report Generator | P3-3 | 中 | ✅ 已完成 (generate_timing_report) |
-| DOT Graph Visualization | P3-4 | 中 | ✅ 已完成 (export_to_dot) |
+| 多信号批量分析 API | P3-1 | 小 | 🟡 历史候选（CLI `batch-trace` 已覆盖主要场景） |
+| Timing Report Generator | P3-3 | 中 | ✅ 已完成；T1 增加最长组合链量化 |
+| DOT Graph Visualization | P3-4 | 中 | ⛔ 已随 V 树移除（历史曾完成） |
 | **APB PRDATA 路径修复** | **P1** | **中** | **✅ 已完成** |
 | **FSM 内部路径建模** | **P1** | **大** | **✅ 已完成** |
 | **组合逻辑出边修复** | **P1** | **小** | **✅ 已完成** |
-| **条件分支可视化** | **P1** | **小** | **✅ 已完成** |
-| **CDC 标注** | **P1** | **中** | **✅ 已完成** |
+| 条件分支标注 | **P1** | **小** | ⚠️ 文本/JSON 保留 condition；图视图已移除 |
+| **CDC 标注** | **P1** | **中** | ⛔ 已随 C 树移除（历史曾完成） |
 | **路径置信度评分** | **P1** | **小** | **✅ 已完成** |
 
 ---
@@ -336,15 +340,17 @@ Benchmark: 94% (75/79, 剩余 4 个是 pipeline 跨域路径)
 
 #### P1: Agent 可用性增强
 
-- [x] **条件分支可视化**: 在路径中标注 `condition` 分支信息 ✅
-- [x] **CDC 标注**: 自动识别并标注跨时钟域路径 ✅
+- [x] **条件分支标注**: 文本/JSON 路径保留 `condition` / `true_condition`；图视图已移除
+- [x] **跨时钟域统计**: `timing` 保留汇总；CDC 标注与 C 树已移除
 - [x] **路径置信度**: 增加 `path_confidence` 分数 (0-1) ✅
 
 #### P2: 高级分析 (后续)
 
 - [x] **条件覆盖率**: 分析哪些条件组合从未触发 (已在 P2-2)
 - [x] **Timing Report**: 生成完整时序分析报告 (已在 P3-3)
-- [x] **DOT 可视化**: 支持导出可视化图形 (已在 P3-4)
+- [x] **时序报告**: `timing` 报告已由 T1 增加最长组合链量化
+- [x] **条件 → covergroup 代码生成**: P2-2 已完成
+- [ ] **DOT 可视化**: 历史已完成，2026-12-13 移除，不再排期
 
 ---
 
@@ -353,12 +359,12 @@ Benchmark: 94% (75/79, 剩余 4 个是 pipeline 跨域路径)
 - [x] fan-out 分析增强 (P2-1)
 - [x] 条件覆盖率 (P2-2) - ✅ 已完成 (get_condition_coverage)
 - [x] 路径分析增强 (P2-3)
-- [ ] 多信号批量分析 API (P3-1)
-- [x] Timing Report Generator (P3-3) - ✅ 已完成 (generate_timing_report)
-- [x] DOT Graph Visualization (P3-4) - ✅ 已完成 (export_to_dot)
+- [ ] 多信号批量分析 API (P3-1) - 🟡 历史候选，未排期
+- [x] Timing Report Generator (P3-3) - ✅ 已完成，T1 增加最长组合链量化
+- [x] DOT Graph Visualization (P3-4) - ⛔ 历史已完成，2026-12-13 移除
 - [x] APB PRDATA 路径修复 (P1)
 - [x] FSM 内部路径建模 (P1)
 - [x] 组合逻辑出边修复 (P1)
-- [x] 条件分支可视化 (P1)
-- [x] CDC 标注 (P1)
+- [x] 条件分支标注 (P1) - 文本/JSON 保留，图视图已移除
+- [x] 跨时钟域统计 (P1) - CDC 标注/分析已移除
 - [x] 路径置信度评分 (P1)

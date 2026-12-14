@@ -180,5 +180,5 @@ c → out_nested 条件: !rst_n | !!rst_n && !sel[1]
 | 变量被什么约束？ | `cg.get_constraints_for_variable()` |
 | bin 合理吗？ | `cg.check_bin_constraint_consistency()` |
 | UVM 结构？ | `uvm.get_hierarchy()` / `get_port_connections()` |
-| 调用流程？ | `call.get_calls_from()` / `to_mermaid()` |
+| 调用流程？ | `call.get_calls_from()`（图导出已移除） |
 | SVA 内容？ | `sva.assertions` |

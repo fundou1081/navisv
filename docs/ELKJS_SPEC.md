@@ -1,5 +1,7 @@
 # navisv × elkjs 交互式可视化 — SPEC
 
+> ⚠️ **历史归档**：ELK 可视化层已于 2026-12-13 整体移除；本文只作实现追溯，不代表当前能力或计划。
+>
 > 状态: Draft v1 (2026-08-05)
 > 目标: 用 elkjs (Eclipse Layout Kernel, JS 版) 替换/补充现有 DOT+Mermaid 静态输出，让 navisv 用户能交互式探索代码、数据流、控制流。
 

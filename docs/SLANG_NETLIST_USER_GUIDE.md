@@ -332,7 +332,7 @@ def find_undriven_outputs(graph):
 | 寄存器驱动分析 (什么信号驱动某 FF) | `get_comb_fan_in(state)` |
 | 信号影响范围 (某信号会影响哪些输出) | `get_comb_fan_out()` + `finder.find()` |
 | 未连接/悬浮信号检查 | `port.is_driven()` |
-| CDC 检查 (同时钟域) | 识别不同 clk 驱动的 State 节点间的路径 |
+| 跨时钟域路径统计（历史名 CDC 检查） | 识别不同 clk 驱动的 State 节点间的路径；navisv 保留在 `timing`，CDC 安全分析已移除 |
 | 黑盒子模块处理 | `graph.build(..., black_boxes=["fifo_*"])` |
 
 ---
