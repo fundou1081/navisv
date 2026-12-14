@@ -9,6 +9,7 @@
 - 原始路径不丢弃，调用方可把 original -> canonical 记录为 alias。
 """
 
+import fnmatch
 import re
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Set
 
@@ -99,6 +100,45 @@ def is_cross_module(src: str, dst: str) -> bool:
 def is_alias_of(path: str, canonical: str) -> bool:
     """判断 path 规范化后是否等于 canonical。"""
     return bool(path) and normalize_path(path) == canonical
+
+
+class CaseInsensitiveIndex:
+    """大小写不敏感的路径索引（C1：候选能力）。
+
+    只提供查询能力，不含四态/歧义策略：精确匹配优先由调用方保证，本索引
+    仅在**大小写敏感匹配失败后**作为回退使用。返回的路径保留构建时的原始
+    大小写，便于调用方定位真实图节点 / 条件键。
+
+    索引保留插入顺序；需要稳定排序的入口在外壳自行 ``sorted()``。
+    """
+
+    def __init__(self, paths: Iterable[str]) -> None:
+        self._by_key: Dict[str, List[str]] = {}
+        for path in paths:
+            key = str(path).casefold()
+            self._by_key.setdefault(key, []).append(path)
+
+    def exact_matches(self, name: str) -> List[str]:
+        """返回大小写不敏感后整串相等的路径。"""
+        return list(self._by_key.get(str(name).casefold(), ()))
+
+    def prefix_matches(self, prefix: str) -> List[str]:
+        """返回以 ``<prefix>.``（大小写不敏感）开头的路径。"""
+        key = str(prefix).casefold() + '.'
+        return [p for paths in self._by_key.values() for p in paths
+                if p.casefold().startswith(key)]
+
+    def leaf_matches(self, leaf: str) -> List[str]:
+        """返回叶子名大小写不敏感相等的路径。"""
+        key = str(leaf).casefold()
+        return [p for paths in self._by_key.values() for p in paths
+                if leaf_name(p).casefold() == key]
+
+    def wildcard_matches(self, pattern: str) -> List[str]:
+        """返回大小写不敏感后匹配 glob 模式的路径。"""
+        key = str(pattern).casefold()
+        return [p for paths in self._by_key.values() for p in paths
+                if fnmatch.fnmatchcase(p.casefold(), key)]
 
 
 class SuffixIndex:

@@ -4,7 +4,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/downloads/)
-[![Tests](https://img.shields.io/badge/tests-486%20passed-brightgreen.svg)](#测试状态)
+[![Tests](https://img.shields.io/badge/tests-497%20passed-brightgreen.svg)](#测试状态)
 
 navisv 将 RTL 设计转化为结构化查询，让 AI Agent 能够直接回答：
 - 这个信号从哪来？到哪去？
@@ -900,6 +900,8 @@ stdout 是纯 envelope。不同 `PYTHONHASHSEED` 下 `registers` 逐字节一致
 - 唯一叶子名（如 `busy`）自动解析到完整 id，并在 stderr 提示
 - 未命中：stderr 输出 `not found`，退出码非 0；JSON 输出 `{"status":"not_found",...}`
 - 歧义（如 `clk` 命中多个实例）：stderr 列出最多 10 个候选真实 id，退出码非 0
+- 大小写敏感性：精确大小写始终优先；敏感匹配全部失败后按同样四级回退到大小写不敏感
+  （如 `BUSY` → `busy`）。回退命中多个候选仍报歧义，不静默选边；结果保留真实节点大小写。
 
 ```bash
 navisv fanin-cone design.sv rdata_xx   # rc=1，stderr: signal "rdata_xx" not found ...
@@ -976,7 +978,7 @@ slang / slang-netlist
 
 ## 测试状态
 
-全量：**486 passed**（`python3 -m pytest -q`，2026-12；V/C 裁剪后 468 + P2-2 9 + T1 9）。
+全量：**497 passed**（`python3 -m pytest -q`，2026-12；V/C 裁剪后 468 + P2-2 9 + T1 9 + C1 11）。
 
 | 模块 | 测试文件 | 数量 |
 |------|---------|------|
@@ -1006,6 +1008,7 @@ slang / slang-netlist
 | P2-2 条件 → covergroup 代码生成 | `test_p22_coverage_codegen` | 9 |
 | P2-4 路径层级/跳数 | `test_p24_path_hops` | 10 |
 | T1 最长组合链量化 | `test_t1_timing_metrics` | 9 |
+| C1 大小写不敏感信号匹配 | `test_c1_case_insensitive` | 11 |
 
 > 修复历史见 [docs/FIX_PLAN_2026-12-04.md](docs/FIX_PLAN_2026-12-04.md)（F0–F4 执行记录）。
 
@@ -1064,7 +1067,7 @@ navisv/
 └── tests/
     ├── sv/                         # 测试用 SV 文件
     ├── fixtures/                   # 合成 RTL fixture（counter / test_sva 等）
-    └── test_*.py                   # 486 个测试（见「测试状态」）
+    └── test_*.py                   # 497 个测试（见「测试状态」）
 ```
 
 ## 环境要求

@@ -17,7 +17,7 @@ from navisv.graph.signal_errors import (
     SignalAnalysisUnavailableError,
 )
 from navisv.contracts import truncation_metadata
-from navisv.path_utils import SuffixIndex
+from navisv.path_utils import CaseInsensitiveIndex, SuffixIndex
 
 
 class DesignGraph:
@@ -52,6 +52,9 @@ class DesignGraph:
         # getattr 兜底旧 pickle 缓存中无该字段的对象。
         self._node_suffix_index = None
         self._condition_suffix_index = None
+        # C1: 大小写不敏感回退索引，同样惰性构建；getattr 兜底旧 pickle。
+        self._node_case_index = None
+        self._condition_case_index = None
 
         # F3: GraphBuilder 把 original path 记在节点 attributes.aliases 中。
         # 这里重建 alias -> canonical 映射，让旧 id 仍可查询。
@@ -66,6 +69,15 @@ class DesignGraph:
             self.path_aliases[canonical] = sorted(set(aliases))
             for alias in aliases:
                 self._alias_to_node.setdefault(alias, canonical)
+        self._alias_case_index = None
+
+    def _get_alias_case_index(self) -> CaseInsensitiveIndex:
+        """旧 id / 重复前缀 id 的大小写不敏感索引（C1）。"""
+        index = getattr(self, '_alias_case_index', None)
+        if index is None:
+            index = CaseInsensitiveIndex(self._alias_to_node)
+            self._alias_case_index = index
+        return index
 
     def _get_node_suffix_index(self) -> SuffixIndex:
         """图节点的共享后缀索引（canonicalize_signal 用）。"""
@@ -83,6 +95,22 @@ class DesignGraph:
             self._condition_suffix_index = index
         return index
 
+    def _get_node_case_index(self) -> CaseInsensitiveIndex:
+        """图节点的大小写不敏感索引（C1 回退）。"""
+        index = getattr(self, '_node_case_index', None)
+        if index is None:
+            index = CaseInsensitiveIndex(self.graph.nodes())
+            self._node_case_index = index
+        return index
+
+    def _get_condition_case_index(self) -> CaseInsensitiveIndex:
+        """条件键的大小写不敏感索引（C1 回退）。"""
+        index = getattr(self, '_condition_case_index', None)
+        if index is None:
+            index = CaseInsensitiveIndex(self.__signal_conditions.keys())
+            self._condition_case_index = index
+        return index
+
     def __repr__(self) -> str:
         return f"DesignGraph(nodes={self.graph.number_of_nodes()}, edges={self.graph.number_of_edges()})"
 
@@ -90,16 +118,23 @@ class DesignGraph:
     # 条件查询（公开 API）
     # ============================================
     
+    def _exact_condition_key(self, signal: str) -> str:
+        """精确条件键优先；C1 回退只在唯一大小写不敏感命中时生效。"""
+        if signal in self.__signal_conditions:
+            return signal
+        matches = self._get_condition_case_index().exact_matches(signal)
+        return matches[0] if len(matches) == 1 else signal
+
     def get_signal_conditions(self, signal: str) -> List[Dict[str, Any]]:
         """获取信号的条件列表
-        
+
         Args:
             signal: 信号路径
-            
+
         Returns:
             条件字典列表的副本（修改不影响内部状态）
         """
-        signal = self.resolve_path_alias(signal)
+        signal = self._exact_condition_key(self.resolve_path_alias(signal))
         raw = self.__signal_conditions.get(signal, [])
         return [dict(c) for c in raw]
 
@@ -134,10 +169,23 @@ class DesignGraph:
         return list(self.graph.edges())
 
     def resolve_path_alias(self, path: str) -> str:
-        """把旧 id / 重复前缀 id 解析为图中的规范 id。"""
+        """把旧 id / 重复前缀 id 解析为图中的规范 id。
+
+        C1: 大小写敏感命中与 alias 均失败时，若大小写不敏感后只有唯一节点，
+        也解析到该节点的真实大小写；多候选时保持原样，由上层 canonicalize
+        报 ambiguous，避免静默选边。
+        """
         if path in self.graph:
             return path
-        return self._alias_to_node.get(path, path)
+        aliased = self._alias_to_node.get(path)
+        if not aliased:
+            alias_keys = self._get_alias_case_index().exact_matches(path)
+            if len(alias_keys) == 1:
+                aliased = self._alias_to_node[alias_keys[0]]
+        if aliased and aliased in self.graph:
+            return aliased
+        matches = self._get_node_case_index().exact_matches(path)
+        return matches[0] if len(matches) == 1 else path
 
     def node_attr(self, path: str) -> Dict[str, Any]:
         """获取节点属性（接受 alias）"""
@@ -197,6 +245,11 @@ class DesignGraph:
         lookup = signal
         if signal not in self.graph:
             aliased = self._alias_to_node.get(signal)
+            if not aliased:
+                alias_keys = self._get_alias_case_index().exact_matches(signal)
+                if len(alias_keys) == 1:
+                    aliased = self._alias_to_node[alias_keys[0]]
+                    result['case_insensitive'] = True
             if aliased and aliased in self.graph:
                 lookup = aliased
                 result['resolved'] = aliased
@@ -206,17 +259,35 @@ class DesignGraph:
             result.update(status='found', matches=[lookup])
             return result
 
-        # 2. 通配符匹配（用户显式要求多匹配）
-        if '*' in lookup or '?' in lookup:
+        # C1: 大小写敏感路径全部失败后，才用大小写不敏感索引回退。
+        # 精确大小写不敏感同样优先于通配/前缀/叶子，避免 'RESULT' 被当作叶子歧义。
+        ci_index = self._get_node_case_index()
+        matches = sorted(ci_index.exact_matches(lookup))
+        if matches:
+            result['case_insensitive'] = True
+        elif '*' in lookup or '?' in lookup:
+            # 2. 通配符匹配（用户显式要求多匹配）
             matches = sorted(n for n in nodes if fnmatch.fnmatchcase(n, lookup))
+            if not matches:
+                matches = sorted(ci_index.wildcard_matches(lookup))
+                if matches:
+                    result['case_insensitive'] = True
         else:
             # 3. 前缀匹配：'top.cpu' → 'top.cpu.result'
             matches = sorted(n for n in nodes if n.startswith(lookup + '.'))
+            if not matches:
+                matches = sorted(ci_index.prefix_matches(lookup))
+                if matches:
+                    result['case_insensitive'] = True
             if not matches:
                 # 4. 叶子名匹配：'result' → 'top.cpu.result'
                 # A4.2: 走共享后缀索引；仍按本入口口径 sorted() 保证稳定顺序。
                 leaf = lookup.split('.')[-1]
                 matches = sorted(self._get_node_suffix_index().leaf_matches(leaf))
+                if not matches:
+                    matches = sorted(ci_index.leaf_matches(leaf))
+                    if matches:
+                        result['case_insensitive'] = True
 
         if not matches:
             if self.degraded:
@@ -679,6 +750,7 @@ class DesignGraph:
                 ...
             ]
         """
+        signal = self._exact_condition_key(self.resolve_path_alias(signal))
         if signal not in self.__signal_conditions:
             return []
 
@@ -727,8 +799,17 @@ class DesignGraph:
         if signal in self.__signal_conditions:
             return signal
 
+        ci_index = self._get_condition_case_index()
+
+        # C1: 大小写不敏感精确优先于前缀/短名称回退
+        ci_exact = ci_index.exact_matches(signal)
+        if ci_exact:
+            return _ambiguous(ci_exact) if len(ci_exact) > 1 else ci_exact[0]
+
         # 前缀匹配: signal = 'test_signal_attributes', 匹配 'test_signal_attributes.result'
         prefix_matches = [k for k in self.__signal_conditions if k.startswith(signal + '.')]
+        if not prefix_matches:
+            prefix_matches = ci_index.prefix_matches(signal)
         if len(prefix_matches) == 1:
             return prefix_matches[0]
         elif len(prefix_matches) > 1:
@@ -739,6 +820,8 @@ class DesignGraph:
         short_name = signal.split('.')[-1]
         if short_name != signal or not prefix_matches:
             short_matches = self._get_condition_suffix_index().leaf_matches(short_name)
+            if not short_matches:
+                short_matches = ci_index.leaf_matches(short_name)
             if len(short_matches) == 1:
                 return short_matches[0]
             elif len(short_matches) > 1:
@@ -761,23 +844,36 @@ class DesignGraph:
         # 1. 精确匹配
         if signal in self.__signal_conditions:
             return [signal]
-        
+
+        ci_index = self._get_condition_case_index()
+
+        # C1: 大小写不敏感精确优先于通配/前缀/短名称
+        ci_exact = ci_index.exact_matches(signal)
+        if ci_exact:
+            return list(ci_exact)
+
         # 2. 通配符匹配
         if '*' in signal or '?' in signal:
-            wildcard_matches = [k for k in self.__signal_conditions 
-                              if fnmatch.fnmatch(k, signal)]
+            wildcard_matches = [k for k in self.__signal_conditions
+                              if fnmatch.fnmatchcase(k, signal)]
+            if not wildcard_matches:
+                wildcard_matches = ci_index.wildcard_matches(signal)
             if wildcard_matches:
                 return wildcard_matches
-        
+
         # 3. 前缀匹配
         prefix_matches = [k for k in self.__signal_conditions if k.startswith(signal + '.')]
+        if not prefix_matches:
+            prefix_matches = ci_index.prefix_matches(signal)
         if prefix_matches:
             matches.extend(prefix_matches)
-        
+
         # 4. 短名称匹配（A4.2: 共享索引，外壳的去重/顺序口径不变）
         short_name = signal.split('.')[-1]
         if not prefix_matches or '.' not in signal:
             short_matches = self._get_condition_suffix_index().leaf_matches(short_name)
+            if not short_matches:
+                short_matches = ci_index.leaf_matches(short_name)
             for m in short_matches:
                 if m not in matches:
                     matches.append(m)

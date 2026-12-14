@@ -20,9 +20,9 @@
 
 | ID | 宣称（出处） | 证据等级 | 复现命令 | 状态 |
 |----|--------------|----------|----------|------|
-| C-01 | 全量测试 **486 passed**（README:7 badge、README 测试状态章节） | `fixture` | `python3 -m pytest -q` | ✅ verified 2026-12-14（V/C 裁剪 468 + P2-2 9 + T1 9，miniconda Python 3.11） |
-| C-02 | 测试状态表分模块数量合计 486（README 测试状态章节） | `fixture` | `python3 -m pytest -q --collect-only`（末行汇总）；按表逐行核对 | ✅ verified 2026-12-14（文档梳理修正了 V/C 裁剪后遗留的逐行数量，26 行合计 486） |
-| C-03 | 项目结构注释「486 个测试」（README 项目结构章节） | `fixture` | 同 C-01 | ✅ verified 2026-12-14 |
+| C-01 | 全量测试 **497 passed**（README:7 badge、README 测试状态章节） | `fixture` | `python3 -m pytest -q` | ✅ verified 2026-12-14（V/C 裁剪 468 + P2-2 9 + T1 9 + C1 11，miniconda Python 3.11） |
+| C-02 | 测试状态表分模块数量合计 497（README 测试状态章节） | `fixture` | `python3 -m pytest -q --collect-only`（末行汇总）；按表逐行核对 | ✅ verified 2026-12-14（新增 C1 行 11 项，27 行合计 497） |
+| C-03 | 项目结构注释「497 个测试」（README 项目结构章节） | `fixture` | 同 C-01 | ✅ verified 2026-12-14 |
 | C-04 | ~~「9 大能力模块，覆盖 RTL 设计分析完整链路」~~ | `unverified` | 无：「能力模块」无机器可读定义，也无计数器 | ⚠️ 已作废：README 改为能力域描述 + 功能表；机器可读边界以 `navisv capabilities` 为准 |
 | C-05 | 命令面共 **26** 条命令（`capabilities --json`，基线文件；V/C 裁剪后从 30 下调） | `snapshot` | `python cli.py --json capabilities`（读 `result.commands` 长度）；`python scripts/check_command_surface.py` | ✅ verified 2026-12-13 |
 | C-06 | 「27 个含 `--filelist` 的子命令」（FIX_PLAN:240） | `unverified` | `python - <<'PY' ... PY`（需先定义统计口径） | ⚠️ 历史快照，未与 C5 后的命令面重新核对 |
