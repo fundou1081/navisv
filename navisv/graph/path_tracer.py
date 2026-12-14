@@ -718,13 +718,21 @@ class PathTracer:
                 'registers': [...],
                 'async_paths': [...],
                 'cross_clock_paths': [...],
+                'comb_chains': [...],   # T1 最长组合链
                 'report_text': str  (format='text'时)
             }
         """
+        from navisv.graph.timing_metrics import (
+            DEFAULT_MAX_HOPS, analyze_combinational_chains,
+        )
+
         clock_domains_data = {}
         all_registers = []
         async_paths = []
         cross_clock_paths = []
+        comb_chains = analyze_combinational_chains(
+            self._graph, self._dg, max_hops=DEFAULT_MAX_HOPS
+        )
 
         # 按时钟域分组
         for sig, conds in self._signal_conditions.items():
@@ -780,6 +788,30 @@ class PathTracer:
         report_lines.append(f"  Registers:              {len(all_registers)}")
         report_lines.append(f"  Async paths:            {len(async_paths)}")
         report_lines.append(f"  Cross-clock paths:      {len(cross_clock_paths)}")
+        longest_chain = comb_chains[0] if comb_chains else None
+        report_lines.append(
+            f"  Longest comb chain:     "
+            f"{longest_chain['hops'] if longest_chain else 0} hops / "
+            f"{longest_chain['node_count'] if longest_chain else 0} nodes "
+            f"(max_hops={DEFAULT_MAX_HOPS})"
+        )
+        report_lines.append("")
+
+        report_lines.append("LONGEST COMBINATIONAL CHAINS")
+        report_lines.append("-" * 70)
+        if comb_chains:
+            for chain in comb_chains:
+                src = chain['source'].split('.')[-1]
+                dst = chain['target'].split('.')[-1]
+                report_lines.append(
+                    f"  {src} -> {dst}: hops={chain['hops']} "
+                    f"nodes={chain['node_count']} comb_nodes={chain['comb_nodes']}"
+                )
+                shown = [n.split('.')[-1] for n in chain['path'][:8]]
+                suffix = ' ...' if len(chain['path']) > 8 else ''
+                report_lines.append(f"    {' -> '.join(shown)}{suffix}")
+        else:
+            report_lines.append("  (none)")
         report_lines.append("")
 
         report_lines.append("CLOCK DOMAINS")
@@ -820,9 +852,13 @@ class PathTracer:
                 'clock_domains': len(clock_domains_data),
                 'registers': len(all_registers),
                 'async_paths': len(async_paths),
-                'cross_clock_paths': len(cross_clock_paths)
+                'cross_clock_paths': len(cross_clock_paths),
+                'longest_comb_hops': longest_chain['hops'] if longest_chain else 0,
+                'longest_comb_nodes': longest_chain['node_count'] if longest_chain else 0,
+                'comb_chain_max_hops': DEFAULT_MAX_HOPS
             },
             'clock_domains': clock_domains_data,
+            'comb_chains': comb_chains,
             'registers': all_registers,
             'async_paths': async_paths,
             'cross_clock_paths': cross_clock_paths,

@@ -134,6 +134,10 @@
     generate 下标归一化仍保留两套实现（`path_utils._segment_key` 只去尾部数字下标，
     `ast_analyzer._norm_scope_part` 去掉任意 `[` 之后内容），`score_by_scope` 以 `norm_fn`
     参数接收调用方口径，不在底层统一。
+31. **最长组合链的搜索上限（T1）**：`timing` 的 `comb_chains` 从寄存器/输入端口出发，
+    只穿过非时序节点并排除 clock/reset 边；为避免真实设计中的组合环导致枚举爆炸，
+    单链默认最多展开 16 跳（`summary.comb_chain_max_hops`）。因此该指标是**有上限的最长链**，
+    不是无条件全局最长；更深链需要显式放宽上限并重新评估耗时。
 
 ## 4. 变更规则
 

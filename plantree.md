@@ -6,31 +6,41 @@
 >
 > **结构**：第一部分「现状与待办」是唯一需要日常跟踪的主干；第二/三/四部分是已完成历史的
 > 归档证据（保留行号、commit、测试数，供追溯，不再更新）。
-> 最近一次整理：2026-12-13——P2-2 covergroup 代码生成完成，待办主干只剩时序；V/C/X 树归档。
+> 最近一次整理：2026-12-14——时序 T1 长组合链量化完成，主干只剩时序剩余范围（待细化）；V/C/X 树归档。
 
 ---
 
 # 第一部分：现状与待办（活跃主干）
 
-## 1.1 当前基线（2026-12-13，V/C 裁剪后）
+## 1.1 当前基线（2026-12-14，T1 完成后）
 
 | 项 | 值 |
 |---|---|
-| 全量测试 | **477 passed**（V/C 裁剪后 468 + P2-2 新增 9） |
+| 全量测试 | **486 passed**（V/C 裁剪后 468 + P2-2 9 + T1 9） |
 | 门禁 | `check_all` / `check_completion` / `check_command_surface` / `check_graph_fingerprint` / gpgpum `check_real_corpus --expect-fixed` 全部 rc=0；`git diff --check` 干净 |
 | 工作树 | 干净 |
 | 本地 vs origin | 本地有未 push 的提交（以 `git log --oneline origin/main..main` 为准；push 需用户授权） |
 | 测试环境 | 必须用 `/Users/fundou/miniconda3/bin/python3.11`（默认 python3 3.13 无 pytest） |
 
-## 1.2 待办顺序（P2-2 完成后，2026-12-13）
+## 1.2 待办顺序（T1 完成后，2026-12-14）
 
-> P2-2 与 V/C 均已执行完毕（见下方归档）；主干只剩「时序相关内容」（范围待用户细化）。
+> P2-2、T1 与 V/C 均已执行完毕（见下方归档）；主干只剩「时序剩余内容」（范围待用户细化）。
 
-- [ ] **时序相关内容**（下一步，范围待用户细化）
-  - 已知候选（来自 NEXT_PLAN）：长组合链层级量化、高扇出网络量化增强。
+- [ ] **时序剩余内容**（下一步，范围待用户细化）
+  - T1（长组合链层级/节点数）已完成；高扇出量化由 `clock-stats` 保持现状。
   - 命令面已稳定（26 条，图输出分支已剥离，只留 text/json），现可安全推进。
 
-### P2-2 — 已完成归档（2026-12-13，本轮）
+### T1 — 时序量化：最长组合链（2026-12-14，本轮）
+
+- [x] **T1 长组合链层级/节点数**
+  - 新增 `navisv/graph/timing_metrics.py::analyze_combinational_chains()` 纯函数：
+    起点为寄存器或输入端口，终点为寄存器；排除 clock/reset 边，中间节点必须非时序。
+  - `timing` 报告新增 `comb_chains`（top 5）与 `summary.longest_comb_hops/nodes`；
+    文本与 Markdown 同步展示；默认 `max_hops=16` 并写入 `summary.comb_chain_max_hops`。
+  - 不向 DesignGraph 实例写缓存字段，保持 pickle 兼容；A4 Markdown 旧哈希不变（新字段按需出现）。
+  - 回归 `tests/test_t1_timing_metrics.py` 9 项，含组合环、max_hops、CLI JSON；gpgpum 实跑 rc=0。
+
+### P2-2 — 已完成归档（2026-12-13）
 
 - [x] **P2-2 约束 → Covergroup 代码生成**
   - 新增 `navisv/graph/coverage_analyzer.py::conditions_to_coverage_suggestions()`，
@@ -155,6 +165,10 @@
 
 # 更新日志
 
+- 2026-12-14：**T1 时序量化完成**——`timing` 报告新增最长组合链 top 5 与
+  `summary.longest_comb_hops/nodes/comb_chain_max_hops`；文本/Markdown 同步，命令面保持 26 条。
+  纯函数不污染 DesignGraph 实例，A4 旧哈希不变。新增 9 项回归，全量 486 passed；gpgpum 实跑 rc=0。
+  NEXT_PLAN / plantree / README / CLAIMS 同步。
 - 2026-12-13：**P2-2 完成**——新增 `conditions_to_coverage_suggestions()` 与
   `CoverageAnalyzer.suggest_coverage_code()`，把条件转为可粘贴 covergroup；CLI 在 `coverage`
   命令加 `--emit-covergroup` / `--covergroup-clock`（命令面保持 26 条）。新增 9 项回归，

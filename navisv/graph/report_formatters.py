@@ -24,8 +24,32 @@ def format_timing_markdown(data: Dict) -> str:
         f"| Registers | {s['registers']} |",
         f"| Async Paths | {s['async_paths']} |",
         f"| Cross-Clock Paths | {s['cross_clock_paths']} |",
-        "",
     ])
+    if 'longest_comb_hops' in s:
+        lines.extend([
+            f"| Longest Comb Chain Hops | {s['longest_comb_hops']} |",
+            f"| Longest Comb Chain Nodes | {s['longest_comb_nodes']} |",
+        ])
+        if 'comb_chain_max_hops' in s:
+            lines.append(
+                f"| Comb Chain Max Hops | {s['comb_chain_max_hops']} |"
+            )
+    lines.append("")
+    if 'comb_chains' in data:
+        lines.append("## Longest Combinational Chains\n")
+        if data['comb_chains']:
+            lines.extend([
+                "| Source | Target | Hops | Nodes | Comb Nodes |",
+                "|--------|--------|------|-------|------------|",
+            ])
+            for chain in data['comb_chains']:
+                lines.append(
+                    f"| {chain['source'].split('.')[-1]} | {chain['target'].split('.')[-1]} "
+                    f"| {chain['hops']} | {chain['node_count']} | {chain['comb_nodes']} |"
+                )
+        else:
+            lines.append("(none)")
+        lines.append("")
     lines.append("## Clock Domains\n")
     for clk, info in data['clock_domains'].items():
         lines.append(f"### {clk} (reset={info['reset_kind']})\n")
