@@ -6,7 +6,7 @@
 >
 > **结构**：第一部分「现状与待办」是唯一需要日常跟踪的主干；第二/三/四部分是已完成历史的
 > 归档证据（保留行号、commit、测试数，供追溯，不再更新）。
-> 最近一次整理：2026-12-14——M1 interface/modport 跨模块建模与 C1 大小写不敏感匹配完成；代码/文档一致性梳理与时序 T1 已完成，主干只剩时序剩余范围（待细化）；V/C/X 树归档。
+> 最近一次整理：2026-12-15——文档基线同步（推送状态、全量测试数）；M1 interface/modport 跨模块建模与 C1 大小写不敏感匹配完成；代码/文档一致性梳理与时序 T1 已完成，主干只剩时序剩余范围（待细化）；V/C/X 树归档。
 
 ---
 
@@ -19,7 +19,7 @@
 | 全量测试 | **507 passed**（V/C 裁剪后 468 + P2-2 9 + T1 9 + C1 11 + M1 10） |
 | 门禁 | `check_all` / `check_completion` / `check_command_surface` / `check_graph_fingerprint` / gpgpum `check_real_corpus --expect-fixed` 全部 rc=0；`git diff --check` 干净 |
 | 工作树 | 干净 |
-| 本地 vs origin | 已同步（2026-12-14 push；以 `git log --oneline origin/main..main` 为准，当前 0 个未推送提交） |
+| 本地 vs origin | 已同步（2026-12-15 push；以 `git log --oneline origin/main..main` 为准，当前 0 个未推送提交） |
 | 测试环境 | 必须用 `/Users/fundou/miniconda3/bin/python3.11`（默认 python3 3.13 无 pytest） |
 
 ## 1.2 待办顺序（T1 完成后，2026-12-14）
